@@ -1,0 +1,65 @@
+name: horloge
+
+# Le planning de GitHub (cron) ne lance les jobs qu'environ toutes les 4 à 8 h (mesuré du 27/11 au 01/12/2026), au lieu
+# de toutes les 30 ou 60 min : le passage rapide restait arrêté 2 à 8 h entre deux boucles, et le passage lent tournait
+# 3 fois par jour au lieu de 48. Cette horloge tourne 5 h 30, lance chaque job à son rythme prévu, puis se relance.
+# - un job en cours ou en attente n'est jamais relancé (pas de doublon, pas de lancement annulé dans l'historique) ;
+# - les crons des jobs restent en place, en secours ;
+# - pour tout arrêter : désactiver ce workflow (Actions > horloge > Disable workflow).
+on:
+  schedule:
+    - cron: "11 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: horloge
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: tic
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          LOOP_MIN: "330"
+          TICK_S: "300"
+          # job:minutes minimum entre deux départs (0 = dès qu'il est libre). sync est une boucle de 5 h 30 : relancé dès qu'il s'arrête.
+          JOBS: "sync.yml:0 lent.yml:30 linkedin.yml:30 nav.yml:60 dates.yml:60"
+        run: |
+          S="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          echo "| heure (UTC) | lancés |" >> "$S"; echo "|---|---|" >> "$S"
+          end=$(( $(date +%s) + LOOP_MIN * 60 ))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            t0=$(date +%s); now=$t0; started=""
+            for item in $JOBS; do
+              wf="${item%%:*}"; gap="${item##*:}"
+              # dernier lancement de ce job : « statut date-de-création » (vide si jamais lancé ou si l'API ne répond pas)
+              last=$(gh run list -w "$wf" -L 1 --json status,createdAt -q '.[0] | "\(.status) \(.createdAt)"' 2>/dev/null) || { echo "::warning::$wf : état illisible"; continue; }
+              if [ "$last" = "null null" ]; then last=""; fi                         # jamais lancé
+              st="${last%% *}"; at="${last#* }"
+              if [ -n "$last" ] && [ "$st" != "completed" ]; then continue; fi       # en cours ou en attente
+              if [ -n "$last" ] && [ "$gap" -gt 0 ]; then
+                age=$(( (now - $(date -d "$at" +%s)) / 60 ))
+                if [ "$age" -lt "$gap" ]; then continue; fi                          # parti il y a moins de $gap min
+              fi
+              if gh workflow run "$wf" --ref "$BRANCH" >/dev/null 2>&1; then started="$started ${wf%.yml}"; else echo "::warning::$wf : lancement refusé"; fi
+            done
+            echo "$(date -u +%H:%M) lancés :${started:- aucun}"
+            [ -n "$started" ] && echo "| $(date -u +%H:%M) |$started |" >> "$S"
+            left=$(( TICK_S - ($(date +%s) - t0) ))
+            if [ "$left" -gt 0 ]; then sleep "$left"; fi
+          done
+      - name: relance
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run horloge.yml --ref "${{ github.ref_name }}" || echo "::warning::relance de l'horloge refusée (le cron prendra le relais)"
