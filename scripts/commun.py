@@ -699,6 +699,7 @@ ALT_NEXT = re.compile(r"^[^.;\n]{0,25}?\b(?:(?:ou|or|oder|voire)\b(?:(?!\b(?:fin
 NEAR = 250  # une date de repli se lit près de la date passée qu'elle remplace, pas à l'autre bout de la page
 # fin de la fenêtre lue après un mot de début : saut de ligne, point-virgule ou point de fin de phrase. Le point d'une date
 # (« 01.03.2027 », « 1. April 2027 ») ou celui qui précède une année n'en est pas un.
+FULLTIME_AFTER = re.compile(r"\bintern(?:ship)?\b[^.;\n]{0,25}\b(?:" + MONTH_RE + r")\.?\s*20\d{2}[^.;\n]{0,25}$")
 DATE_CUT = re.compile(r"[\n;]|\.(?!\s*20\d{2})(?!(?<=\d\.)\s?(?:\d{1,2}\.\s?20\d{2}|(?:" + MONTH_RE + r")\b))")
 
 
@@ -754,7 +755,9 @@ def _start_of(text, loose=True, future=False):
         m, f = best
         gap = QUALIF.sub('', win[:m.start()])  # « à partir de fin janvier », « from mid-January » : la date reste un début
         if END_GAP.search(gap) or len(gap) > 30: continue
-        if re.search(r'full[- ]?time', gap): continue  # « start full time in July 2028 » : l'embauche après le stage
+        # « able to intern in June 2027, and start full time in July 2028 » : la seconde date est l'embauche après le stage.
+        # « Availability to start full-time in January 2027 », sans stage daté juste avant, reste un début.
+        if re.search(r'full[- ]?time', gap) and FULLTIME_AFTER.search(t[max(0, k.start() - 90):k.start()]): continue
         y, mo = f(m)
         if 1 <= mo <= 12:
             r = f"{y}-{mo:02d}"

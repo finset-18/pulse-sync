@@ -149,6 +149,14 @@ def test_debut_de_l_embauche_apres_le_stage_n_est_pas_le_debut_du_stage():
                  titre='Audit Internship Programme 2027') == '2027-06'
 
 
+def test_start_full_time_reste_un_debut_quand_aucun_stage_n_est_date_avant():
+    """Contrôle regles #8 : écarter tout « start full time » faisait perdre 9 débuts justes. Seul le cas « intern in …, and start full time in … » est écarté."""
+    assert debut('Fluent in Spanish and English. * Availability to start full-time in January 2027. Preferred * Knowledge of French.',
+                 titre='Off-Cycle M&A Global Banking') == '2027-01'
+    assert debut('graduating in 2027 and be available to start full time work from September 2027 Desire to work and succeed',
+                 titre='Corporate Graduate - ETF Capital Markets') == '2027-09'
+
+
 # ------------------------------------------------------------ ce qui marchait déjà
 def test_jour_mois_annee_inchange():
     assert debut('Start date: 1 March 2027') == '2027-03'
