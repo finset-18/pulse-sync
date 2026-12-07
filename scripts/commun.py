@@ -1343,6 +1343,53 @@ API_KW = ['intern', 'stage', 'stagiaire', 'summer', 'graduate', 'alternance', 'o
 
 ORACLE_MAX = int(os.environ.get('ORACLE_MAX', '1000'))  # offres lues au plus par mot-clé
 ORACLE_BUDGET_S = float(os.environ.get('ORACLE_BUDGET_S', '45'))  # au-delà, plus de page suivante (lecture marquée partielle)
+ORACLE_EN = 'en-US,en;q=0.9'
+ORACLE_EN_BUDGET_S = float(os.environ.get('ORACLE_EN_BUDGET_S', '20'))  # temps maximum de la seconde lecture, en anglais
+ORACLE_EN_PROBE = 30  # autant d'offres comparées sans aucun intitulé différent : le site n'est pas traduit, la lecture anglaise s'arrête
+
+
+def _oracle_url(host, site, q, off):
+    return (f'https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations'
+            f'&finder=findReqs;siteNumber={site},facetsList=LOCATIONS,limit=200,offset={off},keyword=%22{quote(q)}%22,sortBy=RELEVANCY')
+
+
+def _title_when(t):
+    """(année la plus tardive de l'intitulé, mois de début écrit) : sert à dire laquelle de deux traductions est la plus à jour."""
+    ys = [int(y) if len(y) == 4 else 2000 + int(y) for m in YEAR_RE.finditer(t or '') for y in m.groups() if y]
+    return (max(ys) if ys else 0, _start_of(t) or '')
+
+
+def oracle_title(fr, en, now=None):
+    """Une offre Oracle a un intitulé par langue, et une traduction peut rester à l'ancienne session (Lazard, 07/12/2026 :
+    « October 2026 - M&A Internship - FIG » en français, « July 2027 - M&A internship – FIG » en anglais, pour la même offre).
+    L'intitulé français est gardé, sauf quand l'anglais est seul à viser une période à venir ou porte une date plus tardive."""
+    a, b = (fr or '').strip(), (en or '').strip()
+    if not a or not b or a == b: return fr if a else (en or fr)
+    pa, pb = past_title(a, now), past_title(b, now)
+    if pa != pb: return en if pa else fr
+    wa, wb = _title_when(a), _title_when(b)
+    if wa[0] and wb[0] and wa[0] != wb[0]: return en if wb[0] > wa[0] else fr
+    if wa[0] and wa[1] and wb[1] > wa[1]: return en
+    return fr
+
+
+def _oracle_en(host, site, calls, fr, t_site):
+    """Seconde lecture, en anglais, des pages qui ont donné des offres : {identifiant: (intitulé, résumé)}.
+    Arrêt dès qu'un site se montre non traduit (mêmes intitulés), au premier incident ou à la fin du temps prévu
+    (le sien, et celui de toute la lecture du site, compté depuis t_site : une structure trop longue est coupée par veille.py) :
+    les offres pas relues gardent alors leur intitulé français, comme avant."""
+    import time as _t
+    en, t0 = {}, _t.time()
+    for q, off in calls:
+        if _t.time() - t0 > ORACLE_EN_BUDGET_S or _t.time() - t_site > ORACLE_BUDGET_S: break
+        try: js = get(_oracle_url(host, site, q, off), headers={'Accept': 'application/json', 'Accept-Language': ORACLE_EN}).json()
+        except Exception: break
+        for it in js.get('items', []) or []:
+            for r in it.get('requisitionList', []) or []:
+                rid = str(r.get('Id') or '')
+                if rid in fr and rid not in en: en[rid] = (r.get('Title') or '', clean(r.get('ShortDescriptionStr') or ''))
+        if len(en) >= ORACLE_EN_PROBE and not any(t and clean(t) != clean(fr[i]) for i, (t, _) in en.items()): break
+    return en
 
 
 def j_oracle(c, a):
@@ -1351,16 +1398,15 @@ def j_oracle(c, a):
     tri par pertinence, tous dans les 600 premiers."""
     import time as _t
     host, site = a
-    out, seen, okq, errs, cut, t0 = [], set(), 0, 0, False, _t.time()
+    out, seen, okq, errs, cut, t0, calls = [], set(), 0, 0, False, _t.time(), []
     for q in KW_SEARCH:
         off, total = 0, None
         cap = 200 if q in ('analyst', 'graduate') else ORACLE_MAX  # mots très larges (surtout des CDI) : une page, comme avant
         while off < cap:
             if off and _t.time() - t0 > ORACLE_BUDGET_S: cut = True; break
-            u = (f'https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations'
-                 f'&finder=findReqs;siteNumber={site},facetsList=LOCATIONS,limit=200,offset={off},keyword=%22{quote(q)}%22,sortBy=RELEVANCY')
-            try: js = get(u, headers={'Accept': 'application/json'}).json(); okq += 1
+            try: js = get(_oracle_url(host, site, q, off), headers={'Accept': 'application/json'}).json(); okq += 1
             except Exception: errs += 1; break
+            page_off = off
             got = hits = 0
             for it in js.get('items', []) or []:
                 if total is None and isinstance(it.get('TotalJobsCount'), int): total = it['TotalJobsCount']
@@ -1373,10 +1419,17 @@ def j_oracle(c, a):
                     out.append({'title': r.get('Title'), 'url': f'https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{rid}', 'location': r.get('PrimaryLocation') or '',
                                 'posted': iso(r.get('PostedDate')), 'ext': rid, 'desc': clean(r.get('ShortDescriptionStr') or ''), 'commit': r.get('JobSchedule') or '',
                                 'detail': ('oracle', f'{host}|{site}|{rid}')})
+            if got: calls.append((q, page_off))
             off += got
             # page sans aucun stage : la suite (moins pertinente) n'en a plus ; le site peut plafonner « limit » : on avance du nombre reçu
             if not got or not hits or (total is not None and off >= total) or (total is None and got < 25): break
     if not okq: raise RuntimeError('oracle injoignable')
+    # même offre, autre langue : l'intitulé à jour l'emporte, et sa fiche sera lue dans cette langue
+    en = _oracle_en(host, site, calls, {x['ext']: x['title'] or '' for x in out}, t0) if out else {}
+    for x in out:
+        t, d = en.get(x['ext'], ('', ''))
+        if t and t.strip() != (x['title'] or '').strip() and oracle_title(x['title'], t) == t:
+            x.update(title=t, desc=d or x['desc'], lang='en', detail=('oracle', f"{host}|{site}|{x['ext']}|en"))
     return Partial(out) if (errs or cut) else out
 
 
@@ -2057,9 +2110,11 @@ LI_CRIT = re.compile(r'(?is)<li class="description__job-criteria-item">(.*?)</li
 
 def detail_text(kind, url):
     if kind == 'oracle':
-        host, site, rid = url.split('|')
+        host, site, rid, *lg = url.split('|')
+        hd = {'Accept': 'application/json'}
+        if lg[:1] == ['en']: hd['Accept-Language'] = ORACLE_EN  # offre dont l'intitulé à jour est l'anglais : sa fiche aussi
         js = get(f'https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all&onlyData=true'
-                 f'&finder=ById;Id=%22{rid}%22,siteNumber={site}', headers={'Accept': 'application/json'}).json()
+                 f'&finder=ById;Id=%22{rid}%22,siteNumber={site}', headers=hd).json()
         it = (js.get('items') or [{}])[0]
         txt = clean(' '.join(it.get(k) or '' for k in ('ExternalDescriptionStr', 'ExternalResponsibilitiesStr', 'ExternalQualificationsStr', 'ShortDescriptionStr')))
         end = str(it.get('ExternalPostedEndDate') or '')[:10] or None
