@@ -22,8 +22,8 @@ from taxonomie import metier_of, front_of, famx_of, langs_of, contact_of, norm a
 
 SCHEMA = 2
 LI_V = 1  # relecture unique des offres LinkedIn avec le seul bloc de description (les anciennes relectures prenaient toute la page)
-FIX_V = 1  # version de la passe de correction des dates déjà enregistrées (jamais d'effacement : seulement une date écrite qui en remplace une autre)
-DATES_V = 4  # version des règles de dates : à chaque changement, les offres sans date écrite sont relues une fois
+FIX_V = 2  # version de la passe de correction des dates déjà enregistrées (jamais d'effacement : seulement une date écrite qui en remplace une autre)
+DATES_V = 5  # version des règles de dates : à chaque changement, les offres sans date écrite sont relues une fois
 MX_V = 1  # correction unique des durées lues dans une phrase d'expérience demandée (« au moins 6 mois d'expérience », « période d'essai de 4 mois »)
 PS_V = 2  # version des règles qui jugent « pas un stage » : une offre fermée avec des règles plus anciennes est rejugée une fois
 VERIF_V = 1  # vérification unique des offres affichées sur la seule foi d'un filtre « stage » (agrégateur, Workday), intitulé sans mot de stage
