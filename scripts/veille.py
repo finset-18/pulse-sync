@@ -123,6 +123,24 @@ from commun import _norm
 import ia
 
 
+def olang(o):
+    """Suffixe de la fiche d'une offre dont l'intitulé à jour est en anglais (voir commun.oracle_title)."""
+    return '|en' if o.get('olang') == 'en' else ''
+
+
+def retitle(o, x):
+    """Offre déjà enregistrée dont la plateforme donne maintenant l'intitulé à jour dans l'autre langue : elle reprend cet intitulé,
+    son début (lu sur l'ancien intitulé) est effacé et sa fiche relue dans la bonne langue. Vrai si l'intitulé a changé."""
+    if x.get('lang') != 'en': return False
+    o['olang'] = 'en'
+    t = (x.get('title') or '')[:200]
+    if not t or t == o.get('title'): return False
+    o['title'] = t
+    o['start'] = None; o.pop('start_src', None); o.pop('start_asap', None)
+    if x.get('detail'): o['dk'] = list(x['detail']); o.pop('dk_wait', None); o.pop('dk_fail', None)
+    return True
+
+
 def reread_key(o, v):
     """Adresse de la fiche complète d'une offre déjà connue (pour retrouver durée, début, date limite)."""
     u, via = o.get('url') or '', o.get('via')
@@ -135,7 +153,7 @@ def reread_key(o, v):
             return ['workday', f'https://{host}/wday/cxs/{tenant}/{site}{path[i:]}'] if i >= 0 else None
         if via == 'oracle' and v:
             host, site = v
-            return ['oracle', f'{host}|{site}|{last}']
+            return ['oracle', f'{host}|{site}|{last}' + olang(o)]
         if via == 'smartrecruiters' and v:
             return ['sr', f'https://api.smartrecruiters.com/v1/companies/{v}/postings/{last}']
         if via not in ('watch', 'workday', 'oracle', 'smartrecruiters') and u.startswith('http'):
@@ -159,7 +177,7 @@ def reread_url(o):
         m = re.search(r'/job/(\d+)', u)
         if 'oracle' in ats and m:
             host, site = ats['oracle']
-            return ['oracle', f'{host}|{site}|{m.group(1)}']
+            return ['oracle', f'{host}|{site}|{m.group(1)}' + olang(o)]
         m = re.search(r'gh_jid=(\d+)|/jobs/(\d+)', u)
         if 'greenhouse' in ats and m:
             return ['gh', f"https://boards-api.greenhouse.io/v1/boards/{ats['greenhouse']}/jobs/{m.group(1) or m.group(2)}"]
@@ -683,7 +701,7 @@ def check_links(offers, close):
 
 LITE_DROP = ('cand', 'excerpt', 'reread', 'reread2', 'txt2', 'loc_fix', 'start_fix', 'dk', 'dk_fail', 'url_agg', 'link_ck', 'miss', 'ia', 'metier_src', 'contract_src', 'trust',
              'dl_days', 'dl_day', 'dl_no', 'dk_wait', 'dk_round', 'bad_fix', 'ctx', 'ctx_rr', 'ia_d', 'page_rr', 'full', 'rr_v', 'dkw_fix', 'fix_v', 'li_v', 'li_reset', 'nav_dead',
-             'verif', 'vf_v', 'mx_v', 'ps_v')
+             'verif', 'vf_v', 'mx_v', 'ps_v', 'olang')
 
 
 def write_lite(out, updated):
@@ -956,6 +974,7 @@ def main():
             live.add(oid)
             if oid in offers:
                 o = offers[oid]
+                retitle(o, x)
                 dl = str(x.get('deadline') or '')[:10]
                 if re.match(r'20\d{2}-\d{2}-\d{2}$', dl) and dl > str(o.get('deadline') or ''): o['deadline'] = dl
                 if stays_closed(o): continue
@@ -984,6 +1003,7 @@ def main():
             if x.get('start_src'): o['start_src'] = x['start_src']
             if x.get('months'): o['months'] = x['months']  # durée calculée d'après les dates de début et de fin de l'API
             if x.get('trust'): o['trust'] = 1  # source 100 % finance : jamais écartée pour son intitulé
+            if x.get('lang'): o['olang'] = x['lang']  # intitulé à jour pris dans cette langue : la fiche est lue dans la même
             if x.get('detail') and len(x.get('desc') or '') < 600: o['dk'] = list(x['detail'])
             elif x.get('url') and not x.get('desc') and o['via'] in ('api', 'render', 'html', 'page', 'watch'): o['dk'] = ['page', x['url']]
             if (x.get('src') or info['via']) in fresh_src and (not x.get('posted') or x.get('src') in PLUS): o['initial'] = True

@@ -556,7 +556,7 @@ def exp_context(t, pos):
 WINDOW_CTX = re.compile(r"(?:candidat|application|apply|postul|bewerb|sollicit|solicitud|plazo|recrutement|recruitment|deadline|date limite|entretiens?|interviews?|cl[ôo]tur|closing|publi[ée]|posted|valable|jusqu)", re.I)
 END_GAP = re.compile(r"\b(?:fin|end|ending|until|till|bis|tot|fino|hasta|jusqu\w*|to|au|aux|à|deadline|limite|avant|before|by|cl[ôo]tur\w*|close[sd]?|closing|expir\w*|valable|candidat\w*|applications?|apply|postul\w*)\b", re.I)
 ASAP_RE = re.compile(r"\b(?:asap|a\.s\.a\.p|as soon as possible|d[èe]s que possible|imm[ée]diatement|immediate(?:ly)?|d[èe]s maintenant|au plus t[ôo]t|d[èe]s à pr[ée]sent|ab sofort|per direct|zo snel mogelijk|quanto prima|al pi[uù] presto|lo antes posible|cuanto antes)\b", re.I)
-START_KW = re.compile(r"(?:date de d[ée]but|d[ée]but(?: du stage| de stage| de mission)?|start(?:ing)?(?: date)?|starts|commen\w+|[àa] partir d(?:[eu]|['’])|[àa] compter d(?:[eu]|['’])|rentr[ée]e (?:de |d['’]\s*)(?=(?:" + MONTH_RE + r")\b)|d[èe]s le mois d(?:e |['’]\s*)|\bfrom (?=(?:(?:the )?(?:early|mid|late|beginning of|start of)[\s-]+)?(?:" + MONTH_RE + r")\b)|disponibilit[ée]|à pourvoir|prise de poste|prises? de fonctions?|entr[ée]e en fonctions?|date d['’]\s*entr[ée]e|arriv[ée]e(?: souhait[ée]e| pr[ée]vue)?|available from|joining date|beginn|eintrittsdatum|eintritt|startdatum|ingangsdatum|data di inizio|inizio|fecha de inicio|fecha de incorporaci[óo]n|incorporaci[óo]n|a partir del?|d[ée]marrage|intake|int[ée]gration|beginning|starting from|d[èe]s (?=(?:" + MONTH_RE + r")\b)|\bab (?=(?:" + MONTH_RE + r")\b)|\bper (?=(?:" + MONTH_RE + r")\b))", re.I)
+START_KW = re.compile(r"(?:date de d[ée]but|d[ée]but(?: du stage| de stage| de mission)?|start(?:ing)?(?: date)?|starts|commen\w+|[àa] partir d(?:[eu]|['’])|[àa] compter d(?:[eu]|['’])|rentr[ée]e (?:de |d['’]\s*)(?=(?:" + MONTH_RE + r")\b)|d[èe]s le mois d(?:e |['’]\s*)|\bfrom (?=(?:(?:the )?(?:early|mid|late|beginning of|start of)[\s-]+)?(?:" + MONTH_RE + r")\b)|disponibilit[ée]|à pou(?:r)?voir|p[ée]riode souhait[ée]e|prise de poste|prises? de fonctions?|entr[ée]e en fonctions?|date d['’]\s*entr[ée]e|arriv[ée]e(?: souhait[ée]e| pr[ée]vue)?|available from|joining date|beginn|eintrittsdatum|eintritt|startdatum|ingangsdatum|data di inizio|inizio|fecha de inicio|fecha de incorporaci[óo]n|incorporaci[óo]n|a partir del?|d[ée]marrage|intake|int[ée]gration|beginning|starting from|d[èe]s (?=(?:" + MONTH_RE + r")\b)|\bab (?=(?:" + MONTH_RE + r")\b)|\bab (?=(?:dem )?\d{1,2}\.)|\bdesde (?=(?:el )?(?:mes de )?(?:" + MONTH_RE + r")\b)|\bper (?=(?:" + MONTH_RE + r")\b))", re.I)
 
 
 def _num(s):
@@ -697,6 +697,10 @@ def _year_for(mo):
 QUALIF = re.compile(r"^\s*(?:(?:la |le |the )?(?:fin|end of|d[ée]but|mi|mid|early|late|beginning of|start of|courant|mois d(?:e |['’]))[\s-]*(?:de |d['’]\s*|of )?)+", re.I)
 ALT_NEXT = re.compile(r"^[^.;\n]{0,25}?\b(?:(?:ou|or|oder|voire)\b(?:(?!\b(?:fin|end|ends|ending|until|till|jusqu\w*|bis)\b)[^.;\n]){0,30}?|(?:et|and|und|puis)\s+(?:en\s+|in\s+|im\s+)?)\b(" + MONTH_RE + r")\.?\s*(20\d{2})\b", re.I)
 NEAR = 250  # une date de repli se lit près de la date passée qu'elle remplace, pas à l'autre bout de la page
+# fin de la fenêtre lue après un mot de début : saut de ligne, point-virgule ou point de fin de phrase. Le point d'une date
+# (« 01.03.2027 », « 1. April 2027 ») ou celui qui précède une année n'en est pas un.
+FULLTIME_AFTER = re.compile(r"\bintern(?:ship)?\b[^.;\n]{0,25}\b(?:" + MONTH_RE + r")\.?\s*20\d{2}[^.;\n]{0,25}$")
+DATE_CUT = re.compile(r"[\n;]|\.(?!\s*20\d{2})(?!(?<=\d\.)\s?(?:\d{1,2}\.\s?20\d{2}|(?:" + MONTH_RE + r")\b))")
 
 
 def _start_of(text, loose=True, future=False):
@@ -720,27 +724,40 @@ def _start_of(text, loose=True, future=False):
         if a:
             r2 = f"{a.group(2)}-{MONTHS[a.group(1)]:02d}"
             if r2 >= cur: return r2
+        q = re.match(r"\s*(?:ou|or|oder|/)\s*q([1-4])\s*(20\d{2})\b", t[end:end + 30])
+        if q:
+            r2 = f"{q.group(2)}-{(int(q.group(1)) - 1) * 3 + 1:02d}"
+            if r2 >= cur: return r2
         return None
     for k in START_KW.finditer(t):
         win = t[k.end():k.end() + 45]
-        cut = re.search(r'[\n;]|\.(?!\s*20\d{2})', win)
+        cut = DATE_CUT.search(win)
         if cut: win = win[:cut.start()]
         frm = k.group(0).startswith('from')
         if frm and (WINDOW_CTX.search(t[max(0, k.start() - 40):k.start()]) or GRAD_CTX.search(t[max(0, k.start() - 60):k.start()])): continue
+        if re.search(r'\bposting\s*$', t[max(0, k.start() - 12):k.start()]): continue  # « Posting Start Date » : mise en ligne de l'annonce
         pats = ((r'(' + MONTH_RE + r')\.?\s*(20\d{2})\b', lambda m: (int(m.group(2)), MONTHS[m.group(1)])),
                 (r'(20\d{2})-(\d{2})(?:-\d{2})?\b', lambda m: (int(m.group(1)), int(m.group(2)))),
                 (r'\b(\d{1,2})[/.](\d{1,2})[/.](20\d{2})\b', lambda m: (int(m.group(3)), int(m.group(2)))),
                 (r'\b(\d{1,2})/(20\d{2})\b', lambda m: (int(m.group(2)), int(m.group(1)))),
-                (r'\b(' + MONTH_RE + r')\b(?!\.?\s*\d)', lambda m: (_year_for(MONTHS[m.group(1)]), MONTHS[m.group(1)])))
+                (r'\b(' + MONTH_RE + r')\b(?!\.?\s*\d)', lambda m: (_year_for(MONTHS[m.group(1)]), MONTHS[m.group(1)])),
+                # à l'américaine : « January 15, 2027 », « June 1st, 2027 » ; puis le mois et le jour sans année (« January 1st »)
+                (r'\b(' + MONTH_RE + r')\.?\s+\d{1,2}(?:st|nd|rd|th)?[.,]?\s+(20\d{2})\b', lambda m: (int(m.group(2)), MONTHS[m.group(1)])),
+                (r'\b(' + MONTH_RE + r')\s+\d{1,2}(?:st|nd|rd|th)\b(?![.,]?\s*20\d{2})', lambda m: (_year_for(MONTHS[m.group(1)]), MONTHS[m.group(1)])),
+                # trimestre avec son année (« start date: Q1 2027 ») : premier mois du trimestre
+                (r'\bq([1-4])\s*(20\d{2})\b', lambda m: (int(m.group(2)), (int(m.group(1)) - 1) * 3 + 1)))
         best = None
         for i, (p, f) in enumerate(pats):
-            if frm and i == 4: continue  # « from May » sans année : trop ambigu
+            if frm and i in (4, 6): continue  # « from May », « from May 1st » sans année : trop ambigu
             m = re.search(p, win)
             if m and (best is None or m.start() < best[0].start()): best = (m, f)
         if not best: continue
         m, f = best
         gap = QUALIF.sub('', win[:m.start()])  # « à partir de fin janvier », « from mid-January » : la date reste un début
         if END_GAP.search(gap) or len(gap) > 30: continue
+        # « able to intern in June 2027, and start full time in July 2028 » : la seconde date est l'embauche après le stage.
+        # « Availability to start full-time in January 2027 », sans stage daté juste avant, reste un début.
+        if re.search(r'full[- ]?time', gap) and FULLTIME_AFTER.search(t[max(0, k.start() - 90):k.start()]): continue
         y, mo = f(m)
         if 1 <= mo <= 12:
             r = f"{y}-{mo:02d}"
@@ -1343,6 +1360,53 @@ API_KW = ['intern', 'stage', 'stagiaire', 'summer', 'graduate', 'alternance', 'o
 
 ORACLE_MAX = int(os.environ.get('ORACLE_MAX', '1000'))  # offres lues au plus par mot-clé
 ORACLE_BUDGET_S = float(os.environ.get('ORACLE_BUDGET_S', '45'))  # au-delà, plus de page suivante (lecture marquée partielle)
+ORACLE_EN = 'en-US,en;q=0.9'
+ORACLE_EN_BUDGET_S = float(os.environ.get('ORACLE_EN_BUDGET_S', '20'))  # temps maximum de la seconde lecture, en anglais
+ORACLE_EN_PROBE = 30  # autant d'offres comparées sans aucun intitulé différent : le site n'est pas traduit, la lecture anglaise s'arrête
+
+
+def _oracle_url(host, site, q, off):
+    return (f'https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations'
+            f'&finder=findReqs;siteNumber={site},facetsList=LOCATIONS,limit=200,offset={off},keyword=%22{quote(q)}%22,sortBy=RELEVANCY')
+
+
+def _title_when(t):
+    """(année la plus tardive de l'intitulé, mois de début écrit) : sert à dire laquelle de deux traductions est la plus à jour."""
+    ys = [int(y) if len(y) == 4 else 2000 + int(y) for m in YEAR_RE.finditer(t or '') for y in m.groups() if y]
+    return (max(ys) if ys else 0, _start_of(t) or '')
+
+
+def oracle_title(fr, en, now=None):
+    """Une offre Oracle a un intitulé par langue, et une traduction peut rester à l'ancienne session (Lazard, 07/12/2026 :
+    « October 2026 - M&A Internship - FIG » en français, « July 2027 - M&A internship – FIG » en anglais, pour la même offre).
+    L'intitulé français est gardé, sauf quand l'anglais est seul à viser une période à venir ou porte une date plus tardive."""
+    a, b = (fr or '').strip(), (en or '').strip()
+    if not a or not b or a == b: return fr if a else (en or fr)
+    pa, pb = past_title(a, now), past_title(b, now)
+    if pa != pb: return en if pa else fr
+    wa, wb = _title_when(a), _title_when(b)
+    if wa[0] and wb[0] and wa[0] != wb[0]: return en if wb[0] > wa[0] else fr
+    if wa[0] and wa[1] and wb[1] > wa[1]: return en
+    return fr
+
+
+def _oracle_en(host, site, calls, fr, t_site):
+    """Seconde lecture, en anglais, des pages qui ont donné des offres : {identifiant: (intitulé, résumé)}.
+    Arrêt dès qu'un site se montre non traduit (mêmes intitulés), au premier incident ou à la fin du temps prévu
+    (le sien, et celui de toute la lecture du site, compté depuis t_site : une structure trop longue est coupée par veille.py) :
+    les offres pas relues gardent alors leur intitulé français, comme avant."""
+    import time as _t
+    en, t0 = {}, _t.time()
+    for q, off in calls:
+        if _t.time() - t0 > ORACLE_EN_BUDGET_S or _t.time() - t_site > ORACLE_BUDGET_S: break
+        try: js = get(_oracle_url(host, site, q, off), headers={'Accept': 'application/json', 'Accept-Language': ORACLE_EN}).json()
+        except Exception: break
+        for it in js.get('items', []) or []:
+            for r in it.get('requisitionList', []) or []:
+                rid = str(r.get('Id') or '')
+                if rid in fr and rid not in en: en[rid] = (r.get('Title') or '', clean(r.get('ShortDescriptionStr') or ''))
+        if len(en) >= ORACLE_EN_PROBE and not any(t and clean(t) != clean(fr[i]) for i, (t, _) in en.items()): break
+    return en
 
 
 def j_oracle(c, a):
@@ -1351,16 +1415,15 @@ def j_oracle(c, a):
     tri par pertinence, tous dans les 600 premiers."""
     import time as _t
     host, site = a
-    out, seen, okq, errs, cut, t0 = [], set(), 0, 0, False, _t.time()
+    out, seen, okq, errs, cut, t0, calls = [], set(), 0, 0, False, _t.time(), []
     for q in KW_SEARCH:
         off, total = 0, None
         cap = 200 if q in ('analyst', 'graduate') else ORACLE_MAX  # mots très larges (surtout des CDI) : une page, comme avant
         while off < cap:
             if off and _t.time() - t0 > ORACLE_BUDGET_S: cut = True; break
-            u = (f'https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations'
-                 f'&finder=findReqs;siteNumber={site},facetsList=LOCATIONS,limit=200,offset={off},keyword=%22{quote(q)}%22,sortBy=RELEVANCY')
-            try: js = get(u, headers={'Accept': 'application/json'}).json(); okq += 1
+            try: js = get(_oracle_url(host, site, q, off), headers={'Accept': 'application/json'}).json(); okq += 1
             except Exception: errs += 1; break
+            page_off = off
             got = hits = 0
             for it in js.get('items', []) or []:
                 if total is None and isinstance(it.get('TotalJobsCount'), int): total = it['TotalJobsCount']
@@ -1373,10 +1436,17 @@ def j_oracle(c, a):
                     out.append({'title': r.get('Title'), 'url': f'https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{rid}', 'location': r.get('PrimaryLocation') or '',
                                 'posted': iso(r.get('PostedDate')), 'ext': rid, 'desc': clean(r.get('ShortDescriptionStr') or ''), 'commit': r.get('JobSchedule') or '',
                                 'detail': ('oracle', f'{host}|{site}|{rid}')})
+            if got: calls.append((q, page_off))
             off += got
             # page sans aucun stage : la suite (moins pertinente) n'en a plus ; le site peut plafonner « limit » : on avance du nombre reçu
             if not got or not hits or (total is not None and off >= total) or (total is None and got < 25): break
     if not okq: raise RuntimeError('oracle injoignable')
+    # même offre, autre langue : l'intitulé à jour l'emporte, et sa fiche sera lue dans cette langue
+    en = _oracle_en(host, site, calls, {x['ext']: x['title'] or '' for x in out}, t0) if out else {}
+    for x in out:
+        t, d = en.get(x['ext'], ('', ''))
+        if t and t.strip() != (x['title'] or '').strip() and oracle_title(x['title'], t) == t:
+            x.update(title=t, desc=d or x['desc'], lang='en', detail=('oracle', f"{host}|{site}|{x['ext']}|en"))
     return Partial(out) if (errs or cut) else out
 
 
@@ -2057,9 +2127,11 @@ LI_CRIT = re.compile(r'(?is)<li class="description__job-criteria-item">(.*?)</li
 
 def detail_text(kind, url):
     if kind == 'oracle':
-        host, site, rid = url.split('|')
+        host, site, rid, *lg = url.split('|')
+        hd = {'Accept': 'application/json'}
+        if lg[:1] == ['en']: hd['Accept-Language'] = ORACLE_EN  # offre dont l'intitulé à jour est l'anglais : sa fiche aussi
         js = get(f'https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all&onlyData=true'
-                 f'&finder=ById;Id=%22{rid}%22,siteNumber={site}', headers={'Accept': 'application/json'}).json()
+                 f'&finder=ById;Id=%22{rid}%22,siteNumber={site}', headers=hd).json()
         it = (js.get('items') or [{}])[0]
         txt = clean(' '.join(it.get(k) or '' for k in ('ExternalDescriptionStr', 'ExternalResponsibilitiesStr', 'ExternalQualificationsStr', 'ShortDescriptionStr')))
         end = str(it.get('ExternalPostedEndDate') or '')[:10] or None
