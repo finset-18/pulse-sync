@@ -754,6 +754,7 @@ def _start_of(text, loose=True, future=False):
         m, f = best
         gap = QUALIF.sub('', win[:m.start()])  # « à partir de fin janvier », « from mid-January » : la date reste un début
         if END_GAP.search(gap) or len(gap) > 30: continue
+        if re.search(r'full[- ]?time', gap): continue  # « start full time in July 2028 » : l'embauche après le stage
         y, mo = f(m)
         if 1 <= mo <= 12:
             r = f"{y}-{mo:02d}"

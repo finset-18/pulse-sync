@@ -143,6 +143,12 @@ def test_jour_ordinal_suivi_d_un_point_puis_d_une_annee_a_venir():
     assert debut('for a 6-month period (minimum), starting March 1st. 2027. The job offers') == '2027-03'
 
 
+def test_debut_de_l_embauche_apres_le_stage_n_est_pas_le_debut_du_stage():
+    """« able to intern in June 2027, and start full time in July 2028 » : le stage est en juin 2027 (contrôle du 07/12/2026)."""
+    assert debut('You should be a penultimate year student, able to intern in June 2027, and start full time in July 2028. You should have',
+                 titre='Audit Internship Programme 2027') == '2027-06'
+
+
 # ------------------------------------------------------------ ce qui marchait déjà
 def test_jour_mois_annee_inchange():
     assert debut('Start date: 1 March 2027') == '2027-03'
