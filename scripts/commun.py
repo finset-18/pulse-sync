@@ -734,14 +734,15 @@ def _start_of(text, loose=True, future=False):
         if cut: win = win[:cut.start()]
         frm = k.group(0).startswith('from')
         if frm and (WINDOW_CTX.search(t[max(0, k.start() - 40):k.start()]) or GRAD_CTX.search(t[max(0, k.start() - 60):k.start()])): continue
+        if re.search(r'\bposting\s*$', t[max(0, k.start() - 12):k.start()]): continue  # « Posting Start Date » : mise en ligne de l'annonce
         pats = ((r'(' + MONTH_RE + r')\.?\s*(20\d{2})\b', lambda m: (int(m.group(2)), MONTHS[m.group(1)])),
                 (r'(20\d{2})-(\d{2})(?:-\d{2})?\b', lambda m: (int(m.group(1)), int(m.group(2)))),
                 (r'\b(\d{1,2})[/.](\d{1,2})[/.](20\d{2})\b', lambda m: (int(m.group(3)), int(m.group(2)))),
                 (r'\b(\d{1,2})/(20\d{2})\b', lambda m: (int(m.group(2)), int(m.group(1)))),
                 (r'\b(' + MONTH_RE + r')\b(?!\.?\s*\d)', lambda m: (_year_for(MONTHS[m.group(1)]), MONTHS[m.group(1)])),
                 # à l'américaine : « January 15, 2027 », « June 1st, 2027 » ; puis le mois et le jour sans année (« January 1st »)
-                (r'\b(' + MONTH_RE + r')\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+(20\d{2})\b', lambda m: (int(m.group(2)), MONTHS[m.group(1)])),
-                (r'\b(' + MONTH_RE + r')\s+\d{1,2}(?:st|nd|rd|th)\b(?!,?\s*20\d{2})', lambda m: (_year_for(MONTHS[m.group(1)]), MONTHS[m.group(1)])),
+                (r'\b(' + MONTH_RE + r')\.?\s+\d{1,2}(?:st|nd|rd|th)?[.,]?\s+(20\d{2})\b', lambda m: (int(m.group(2)), MONTHS[m.group(1)])),
+                (r'\b(' + MONTH_RE + r')\s+\d{1,2}(?:st|nd|rd|th)\b(?![.,]?\s*20\d{2})', lambda m: (_year_for(MONTHS[m.group(1)]), MONTHS[m.group(1)])),
                 # trimestre avec son année (« start date: Q1 2027 ») : premier mois du trimestre
                 (r'\bq([1-4])\s*(20\d{2})\b', lambda m: (int(m.group(2)), (int(m.group(1)) - 1) * 3 + 1)))
         best = None

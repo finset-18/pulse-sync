@@ -128,6 +128,21 @@ def test_phrase_suivante_sans_rapport_apres_un_point():
     assert debut('Start. 12.03.2027 is the deadline for applications') is None
 
 
+def test_debut_de_publication_n_est_pas_un_debut_de_stage():
+    """« Posting Start Date » : date de mise en ligne de l'annonce (constaté au contrôle sur toutes les offres ouvertes, 07/12/2026)."""
+    assert debut('Royaume-Uni Worker Type: Regular Posting Start Date: September 15, 2026 Job Description: Finance is at',
+                 titre='Finance - Shell Graduate Programme 2027 - United Kingdom') is None
+
+
+def test_jour_ordinal_suivi_d_un_point_puis_d_une_annee_passee():
+    assert debut('a student/trainee for a 6-month period (minimum), starting November 1st. 2026. The job offers the possibility',
+                 titre='Intern Risk Management - 6-month Internship') is None
+
+
+def test_jour_ordinal_suivi_d_un_point_puis_d_une_annee_a_venir():
+    assert debut('for a 6-month period (minimum), starting March 1st. 2027. The job offers') == '2027-03'
+
+
 # ------------------------------------------------------------ ce qui marchait déjà
 def test_jour_mois_annee_inchange():
     assert debut('Start date: 1 March 2027') == '2027-03'
