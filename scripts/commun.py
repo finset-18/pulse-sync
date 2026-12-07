@@ -556,7 +556,7 @@ def exp_context(t, pos):
 WINDOW_CTX = re.compile(r"(?:candidat|application|apply|postul|bewerb|sollicit|solicitud|plazo|recrutement|recruitment|deadline|date limite|entretiens?|interviews?|cl[ôo]tur|closing|publi[ée]|posted|valable|jusqu)", re.I)
 END_GAP = re.compile(r"\b(?:fin|end|ending|until|till|bis|tot|fino|hasta|jusqu\w*|to|au|aux|à|deadline|limite|avant|before|by|cl[ôo]tur\w*|close[sd]?|closing|expir\w*|valable|candidat\w*|applications?|apply|postul\w*)\b", re.I)
 ASAP_RE = re.compile(r"\b(?:asap|a\.s\.a\.p|as soon as possible|d[èe]s que possible|imm[ée]diatement|immediate(?:ly)?|d[èe]s maintenant|au plus t[ôo]t|d[èe]s à pr[ée]sent|ab sofort|per direct|zo snel mogelijk|quanto prima|al pi[uù] presto|lo antes posible|cuanto antes)\b", re.I)
-START_KW = re.compile(r"(?:date de d[ée]but|d[ée]but(?: du stage| de stage| de mission)?|start(?:ing)?(?: date)?|starts|commen\w+|[àa] partir d(?:[eu]|['’])|[àa] compter d(?:[eu]|['’])|rentr[ée]e (?:de |d['’]\s*)(?=(?:" + MONTH_RE + r")\b)|d[èe]s le mois d(?:e |['’]\s*)|\bfrom (?=(?:(?:the )?(?:early|mid|late|beginning of|start of)[\s-]+)?(?:" + MONTH_RE + r")\b)|disponibilit[ée]|à pourvoir|prise de poste|prises? de fonctions?|entr[ée]e en fonctions?|date d['’]\s*entr[ée]e|arriv[ée]e(?: souhait[ée]e| pr[ée]vue)?|available from|joining date|beginn|eintrittsdatum|eintritt|startdatum|ingangsdatum|data di inizio|inizio|fecha de inicio|fecha de incorporaci[óo]n|incorporaci[óo]n|a partir del?|d[ée]marrage|intake|int[ée]gration|beginning|starting from|d[èe]s (?=(?:" + MONTH_RE + r")\b)|\bab (?=(?:" + MONTH_RE + r")\b)|\bper (?=(?:" + MONTH_RE + r")\b))", re.I)
+START_KW = re.compile(r"(?:date de d[ée]but|d[ée]but(?: du stage| de stage| de mission)?|start(?:ing)?(?: date)?|starts|commen\w+|[àa] partir d(?:[eu]|['’])|[àa] compter d(?:[eu]|['’])|rentr[ée]e (?:de |d['’]\s*)(?=(?:" + MONTH_RE + r")\b)|d[èe]s le mois d(?:e |['’]\s*)|\bfrom (?=(?:(?:the )?(?:early|mid|late|beginning of|start of)[\s-]+)?(?:" + MONTH_RE + r")\b)|disponibilit[ée]|à pou(?:r)?voir|p[ée]riode souhait[ée]e|prise de poste|prises? de fonctions?|entr[ée]e en fonctions?|date d['’]\s*entr[ée]e|arriv[ée]e(?: souhait[ée]e| pr[ée]vue)?|available from|joining date|beginn|eintrittsdatum|eintritt|startdatum|ingangsdatum|data di inizio|inizio|fecha de inicio|fecha de incorporaci[óo]n|incorporaci[óo]n|a partir del?|d[ée]marrage|intake|int[ée]gration|beginning|starting from|d[èe]s (?=(?:" + MONTH_RE + r")\b)|\bab (?=(?:" + MONTH_RE + r")\b)|\bab (?=(?:dem )?\d{1,2}\.)|\bdesde (?=(?:el )?(?:mes de )?(?:" + MONTH_RE + r")\b)|\bper (?=(?:" + MONTH_RE + r")\b))", re.I)
 
 
 def _num(s):
@@ -697,6 +697,9 @@ def _year_for(mo):
 QUALIF = re.compile(r"^\s*(?:(?:la |le |the )?(?:fin|end of|d[ée]but|mi|mid|early|late|beginning of|start of|courant|mois d(?:e |['’]))[\s-]*(?:de |d['’]\s*|of )?)+", re.I)
 ALT_NEXT = re.compile(r"^[^.;\n]{0,25}?\b(?:(?:ou|or|oder|voire)\b(?:(?!\b(?:fin|end|ends|ending|until|till|jusqu\w*|bis)\b)[^.;\n]){0,30}?|(?:et|and|und|puis)\s+(?:en\s+|in\s+|im\s+)?)\b(" + MONTH_RE + r")\.?\s*(20\d{2})\b", re.I)
 NEAR = 250  # une date de repli se lit près de la date passée qu'elle remplace, pas à l'autre bout de la page
+# fin de la fenêtre lue après un mot de début : saut de ligne, point-virgule ou point de fin de phrase. Le point d'une date
+# (« 01.03.2027 », « 1. April 2027 ») ou celui qui précède une année n'en est pas un.
+DATE_CUT = re.compile(r"[\n;]|\.(?!\s*20\d{2})(?!(?<=\d\.)\s?(?:\d{1,2}\.\s?20\d{2}|(?:" + MONTH_RE + r")\b))")
 
 
 def _start_of(text, loose=True, future=False):
@@ -720,10 +723,14 @@ def _start_of(text, loose=True, future=False):
         if a:
             r2 = f"{a.group(2)}-{MONTHS[a.group(1)]:02d}"
             if r2 >= cur: return r2
+        q = re.match(r"\s*(?:ou|or|oder|/)\s*q([1-4])\s*(20\d{2})\b", t[end:end + 30])
+        if q:
+            r2 = f"{q.group(2)}-{(int(q.group(1)) - 1) * 3 + 1:02d}"
+            if r2 >= cur: return r2
         return None
     for k in START_KW.finditer(t):
         win = t[k.end():k.end() + 45]
-        cut = re.search(r'[\n;]|\.(?!\s*20\d{2})', win)
+        cut = DATE_CUT.search(win)
         if cut: win = win[:cut.start()]
         frm = k.group(0).startswith('from')
         if frm and (WINDOW_CTX.search(t[max(0, k.start() - 40):k.start()]) or GRAD_CTX.search(t[max(0, k.start() - 60):k.start()])): continue
@@ -731,10 +738,15 @@ def _start_of(text, loose=True, future=False):
                 (r'(20\d{2})-(\d{2})(?:-\d{2})?\b', lambda m: (int(m.group(1)), int(m.group(2)))),
                 (r'\b(\d{1,2})[/.](\d{1,2})[/.](20\d{2})\b', lambda m: (int(m.group(3)), int(m.group(2)))),
                 (r'\b(\d{1,2})/(20\d{2})\b', lambda m: (int(m.group(2)), int(m.group(1)))),
-                (r'\b(' + MONTH_RE + r')\b(?!\.?\s*\d)', lambda m: (_year_for(MONTHS[m.group(1)]), MONTHS[m.group(1)])))
+                (r'\b(' + MONTH_RE + r')\b(?!\.?\s*\d)', lambda m: (_year_for(MONTHS[m.group(1)]), MONTHS[m.group(1)])),
+                # à l'américaine : « January 15, 2027 », « June 1st, 2027 » ; puis le mois et le jour sans année (« January 1st »)
+                (r'\b(' + MONTH_RE + r')\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+(20\d{2})\b', lambda m: (int(m.group(2)), MONTHS[m.group(1)])),
+                (r'\b(' + MONTH_RE + r')\s+\d{1,2}(?:st|nd|rd|th)\b(?!,?\s*20\d{2})', lambda m: (_year_for(MONTHS[m.group(1)]), MONTHS[m.group(1)])),
+                # trimestre avec son année (« start date: Q1 2027 ») : premier mois du trimestre
+                (r'\bq([1-4])\s*(20\d{2})\b', lambda m: (int(m.group(2)), (int(m.group(1)) - 1) * 3 + 1)))
         best = None
         for i, (p, f) in enumerate(pats):
-            if frm and i == 4: continue  # « from May » sans année : trop ambigu
+            if frm and i in (4, 6): continue  # « from May », « from May 1st » sans année : trop ambigu
             m = re.search(p, win)
             if m and (best is None or m.start() < best[0].start()): best = (m, f)
         if not best: continue
