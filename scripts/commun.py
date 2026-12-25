@@ -68,7 +68,7 @@ NOLOGO_HOST = re.compile(r"(?:^|\.)(?:indeed|glassdoor|google|linkedin|welcometo
                          r"myworkdayjobs|myworkdaysite|workday|greenhouse|lever|smartrecruiters|ashbyhq|workable|recruitee|personio|teamtailor|icims|jobvite|avature|taleo|"
                          r"successfactors|sapsf|talent-soft|talentsoft|digitalrecruiters|csod|cornerstoneondemand|flatchr|jobaffinity|taleez|join|softgarden|pinpointhq|bamboohr|"
                          r"breezy|eightfold|oraclecloud|phenompeople|radancy|ultipro|ukg|bullhorn|beetween|werecruit|kenjo|factorialhr|zohorecruit|manatal|rippling|dover|homerun|"
-                         r"jobylon|varbi|emply|hr-manager|simplify|themuse|arbeitnow|trackr|wikipedia|wikidata|facebook|twitter|x|instagram|youtube|github)\.", re.I)
+                         r"jobylon|varbi|emply|hr-manager|simplify|themuse|arbeitnow|jobijoba|meteojob|hellowork|trackr|wikipedia|wikidata|facebook|twitter|x|instagram|youtube|github)\.", re.I)
 
 
 def official_site(c):
@@ -315,7 +315,7 @@ def keep_offer(x, cands=False):
 # (elle ne connaît que le filtre de recherche, qui renvoie aussi des « Temps plein »).
 # intitulé qui annonce lui-même un CDI (« Manager en Transaction Services - CDI - HF ») sans mot de stage : jamais un stage, quoi que dise le filtre
 TITLE_CDI = re.compile(r"\bcdi\b|\bpermanent\b|dur[ée]e\s+ind[ée]termin[ée]e|\bunbefristet\b|\bfestanstellung\b", re.I)
-WEAK_SRC = ('indeed', 'glassdoor', 'google', 'hellowork')
+WEAK_SRC = ('indeed', 'glassdoor', 'google', 'hellowork', 'jobijoba', 'meteojob')
 VERIF_VIA = WEAK_SRC + ('linkedin', 'workday')  # offres déjà enregistrées à revérifier une fois quand leur intitulé ne dit pas « stage »
 PAS_STAGE = set()   # adresses dont la description complète, reçue de l'agrégateur, ne parle pas d'un stage
 
@@ -2173,6 +2173,7 @@ def detail_text(kind, url):
         if bad_page(body): raise RuntimeError('page de blocage ou de maintenance au lieu de la fiche')
         return body + (' . ' + crit if crit else ''), None, '', None
     lds = jsonld_jobs(h, url)
+    if not lds and 'jobijoba.com' in host_of(url): raise RuntimeError('fiche Jobijoba sans données d\'offre')  # le reste de la page montre d'autres annonces
     hidden = data_dates(h)  # date de début rangée dans les données de la page (WTTJ, schema.org jobStartDate…) et pas dans le texte
     if lds:
         l = lds[0]

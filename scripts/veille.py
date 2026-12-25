@@ -115,9 +115,10 @@ MISS_CLOSE = 3
 GRACE = (NOW - dt.timedelta(hours=36)).isoformat().replace('+00:00', 'Z')
 STALE = (NOW - dt.timedelta(days=6)).isoformat().replace('+00:00', 'Z')  # source douteuse depuis 6 jours : fermée
 FRESH = (NOW - dt.timedelta(hours=3)).isoformat().replace('+00:00', 'Z')  # last_seen réécrit au plus toutes les 3 h (fichier stable entre deux passages)
+SWEEP_MAX = (NOW - dt.timedelta(days=30)).isoformat().replace('+00:00', 'Z')  # annonce d'agrégateur que plus aucune lecture ne peut confirmer : fermée après 30 jours
 SWEEP = (NOW - dt.timedelta(days=8)).isoformat().replace('+00:00', 'Z')  # offres d'agrégateurs ou hors liste non revues depuis 8 jours : fermées
 from commun import STOP_TOK
-from sources import AGG, PLUS, HL_TITLE, LEGAL, country_ok, is_hl, merge_annuaire, merge_dedies, hors_liste, merge_results, home_countries
+from sources import AGG, PLUS, ARRETEES, HL_TITLE, LEGAL, country_ok, is_hl, merge_annuaire, merge_dedies, hors_liste, merge_results, home_countries
 from agregateurs import run_aggregators
 from commun import _norm
 import ia
@@ -1061,6 +1062,8 @@ def main():
     cycles = state.get('cycles') or {}
 
     def sweep_ok(o):
+        if o.get('via') in AGG and (o.get('last_seen') or '') <= SWEEP_MAX: return True
+        if o.get('via') in ARRETEES: return False
         return EXTRA or hours_since(cycles.get(o.get('via') if o.get('via') in AGG else o['company_id'])) < SWEEP_LENT_H
     for o in offers.values():
         if o['status'] != 'open': continue
