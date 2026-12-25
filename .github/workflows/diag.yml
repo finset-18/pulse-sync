@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -q requests==2.32.3
+      - run: pip install -q requests==2.32.3 python-jobspy
       - name: diagnostic
         env:
           DATA_DIR: ${{ github.workspace }}/store/data

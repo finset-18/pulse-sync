@@ -103,7 +103,7 @@ jobs:
             if ! git diff --cached --quiet; then
               git commit -q -m "sync $(date -u +'%Y-%m-%d %H:%M')"
               ok=0
-              for i in 1 2 3 4 5 6; do if git pull -q --rebase --autostash -X theirs && git push -q; then ok=1; break; fi; sleep $((i * 5)); done
+              for i in 1 2 3 4 5 6; do if git pull -q --rebase --autostash -X theirs && git push -q; then ok=1; break; fi; git rebase --abort 2>/dev/null; git reset -q --hard HEAD; sleep $((i * 5)); done
               if [ "$ok" = 0 ]; then push_fail=$((push_fail + 1)); echo "::warning title=envoi impossible::passage $n non enregistré dans le dépôt de données (réessayé au passage suivant)"; fi
             fi
             if [ "$streak" -ge 3 ]; then echo "::error::3 passages de suite en échec : arrêt de la boucle"; break; fi
