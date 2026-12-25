@@ -101,6 +101,24 @@ def main():
             print(f"essai : {cid} | {m['k']} | {time.time() - t0:.0f} | {len(raw)} | {len(kept)} | {pending} | {known} | {ok}/{tried} | {stg} | {dur} | {err}", flush=True)
     commun.CAND_PENDING.clear()
 
+    if os.environ.get('ESSAI_AGR', '1') == '1':
+        import agregateurs, plus, veille
+        for site, q in (('indeed', 'stage M&A'), ('linkedin', 'stage M&A'), ('google', 'stage M&A')):
+            _, got, e = agregateurs.one(('js', site, 'france', 'Paris', q))
+            print(f'essai : agrégateur {site} | {len(got)} annonces | {(e or "").replace("http", "h..p")}', flush=True)
+        for name in ('muse', 'jobijoba', 'meteojob'):
+            t0 = time.time()
+            try: got, e = plus.SOURCES[name](), ''
+            except Exception as x: got, e = [], str(x)[:120].replace('http', 'h..p')
+            res, pseudo = agregateurs.attach([dict(x) for x in got], structs, load('recettes.json') or {})
+            b2 = dict(byid); b2.update({p['id']: p for p in pseudo})
+            kept = [x for rid, (raw, _) in res.items() if b2.get(rid) for x in veille.filter_raw(b2[rid], rid, raw)]
+            ok = dur = 0
+            for x in kept[:5]:
+                try: txt = detail_text('page', x['url'])[0] or ''; ok += len(txt) > 300; dur += bool(months_of(txt))
+                except Exception: pass
+            print(f'essai : source {name} | {time.time() - t0:.0f} s | {len(got)} stages lus | {len(kept)} gardés (finance) | {len(res)} sociétés, {len(pseudo)} hors liste | fiches lues {ok}/{min(5, len(kept))}, avec durée {dur} | {e}', flush=True)
+
     if os.environ.get('ESSAI_WTTJ', '1') == '1':
         import plus, veille
         from agregateurs import attach

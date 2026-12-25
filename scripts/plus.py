@@ -12,6 +12,7 @@ n'est donc fermée qu'après 8 jours sans réapparaître et une source en panne 
 - janestreet : Jane Street
 - simplify : liste publique SimplifyJobs sur GitHub
 - muse, arbeitnow : API publiques
+- jobijoba, meteojob : pages de résultats publiques, ouvertes aux robots par leur robots.txt (relais de HelloWork, qui les refuse)
 
 Lancé seul (python scripts/plus.py), le script affiche ce que chaque source renvoie et n'écrit rien.
 """
@@ -407,7 +408,110 @@ def s_arbeitnow():
     return out
 
 
-SOURCES = {'trackr': s_trackr, 'efc': s_efc, 'wttj': s_wttj, 'talnet': s_talnet, 'janestreet': s_janestreet,
+# ---------------------------------------------------------------- Jobijoba et Meteojob
+# Une requête à la fois par site, avec une pause, arrêt au premier refus (403, 429). Les recherches tournent : un tiers à chaque passage.
+CARTES_PAUSE_S = float(os.environ.get('CARTES_PAUSE_S', '1.2'))
+CARTES_TOURS = 3
+CARTES_Q = ('private equity', 'capital investissement', 'venture capital', 'fusions acquisitions', 'corporate finance', 'transaction services', 'audit',
+            'auditeur financier', 'commissariat aux comptes', 'due diligence', 'analyste financier', 'analyste investissement', 'investissement',
+            'asset management', 'gestion de patrimoine', 'finance de marché', 'banque', 'financement', 'risques', 'trésorerie', 'finance')
+CARTES_VILLES = ('', 'Paris', 'Lyon', 'Lille', 'Bordeaux', 'Nantes', 'Marseille', 'Toulouse')
+MOIS_FR = {m: i + 1 for i, m in enumerate(('janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'))}
+STAGE_C = re.compile(r'\bstage\b|\balternance\b|apprentissage|\bvie\b', re.I)
+
+
+def _jour_fr(s, today=None):
+    """« 24 décembre » ou « Il y a 4 jours » -> date ISO, sinon None."""
+    today, s = today or dt.date.today(), (s or '').strip().lower()
+    m = re.match(r'(\d{1,2})(?:er)?\s+([a-zéû]+)$', s)
+    if m and m.group(2) in MOIS_FR:
+        try: d = dt.date(today.year, MOIS_FR[m.group(2)], int(m.group(1)))
+        except ValueError: return None
+        return (d if d <= today else d.replace(year=today.year - 1)).isoformat()
+    if s == 'hier': return (today - dt.timedelta(days=1)).isoformat()
+    m = re.match(r'il y a (\d+) (minute|heure|jour|mois)', s)
+    if m: return (today - dt.timedelta(days=int(m.group(1)) * {'jour': 1, 'mois': 30}.get(m.group(2), 0))).isoformat()
+    return None
+
+
+def _type_c(s):
+    return 'VIE' if re.search(r'\bvie\b', s, re.I) else 'Alternance' if re.search('alternance|apprenti', s, re.I) else INTERN
+
+
+def jobijoba_parse(h, today=None):
+    import html as _h, json
+    out = []
+    for b in re.split(r'<div class="offer" data-id=', h)[1:]:
+        u = re.search(r'href="(https://www\.jobijoba\.com/fr/annonce/\d+/([0-9a-f]{32}))"', b)
+        p = re.search(r'data-product="([^"]*)"', b)
+        if not u or not p: continue
+        try: d = json.loads(_h.unescape(p.group(1)))['ecommerce']['click']['products'][0]
+        except (ValueError, KeyError, IndexError, TypeError): continue
+        # l'icône dit ce que contient chaque case : lieu, contrat, entreprise
+        f = {k: clean(_h.unescape(re.sub(r'<[^>]+>', ' ', v))) for k, v in re.findall(r'class="icon-(map-marker|register|apartment)"></span>\s*</span>\s*<span>(.*?)</span>', b, re.S)}
+        if not STAGE_C.search(f.get('register', '')) or 'wttj' in str(d.get('dimension24')): continue  # Welcome to the Jungle est déjà lu en entier
+        day = re.search(r'publication_date">\s*([^<]+?)\s*<', b)
+        x = row('jobijoba', d.get('brand') or f.get('apartment'), d.get('name'), u.group(1), (f['map-marker'] + ', France') if f.get('map-marker') else 'France',
+                _jour_fr(_h.unescape(day.group(1)), today) if day else None, u.group(2), commit=_type_c(f['register']))
+        x['detail'] = ('page', u.group(1))
+        out.append(x)
+    return out
+
+
+def meteojob_parse(h, today=None):
+    import html as _h
+    out = []
+    for b in re.findall(r'<article\b.*?</article>', h, re.S):
+        a = re.search(r'<a\b[^>]*href="/jobs/(\d{6,})"[^>]*>(.*?)</a>.*?</h2>\s*(?:<!--.*?-->\s*)*<p\b[^>]*>(.*?)</p>', b, re.S)
+        if not a: continue
+        txt = lambda s: clean(_h.unescape(re.sub(r'<[^>]+>', ' ', re.sub(r'<!--.*?-->', '', s))))
+        tags = [txt(t) for t in re.split(r'(?=<span\b[^>]*class="cc-badge)', b[a.end():])[1:]]
+        ct = next((t for t in tags if STAGE_C.search(t[:40])), '')
+        if not ct: continue
+        loc = next((re.match(r'.*?\(\d\w{1,2}\)', t) for t in tags if re.match(r'.{2,60}?\(\d\w{1,2}\)', t)), None)
+        day = re.search(r'(Il y a \d+ \w+|Hier)', txt(b[a.end():]))
+        url = 'https://www.meteojob.com/jobs/' + a.group(1)
+        x = row('meteojob', txt(a.group(3)), txt(a.group(2)), url, (loc.group(0) + ', France') if loc else 'France', _jour_fr(day.group(1), today) if day else None, a.group(1), commit=_type_c(ct[:40]))
+        x['detail'] = ('page', url)
+        out.append(x)
+    return out
+
+
+def _cartes(name, urls, parse):
+    from urllib.parse import urlparse
+    out, seen, bad, t0 = [], set(), 0, time.time()
+    mine = [u for i, u in enumerate(urls) if i % CARTES_TOURS == int(t0 // 1800) % CARTES_TOURS]
+    for u in mine:
+        if time.time() - t0 > BUDGET: break
+        try:
+            r = S.get(u, timeout=T)
+            if r.status_code in (401, 403, 429): raise PermissionError(f'refus HTTP {r.status_code}')
+            r.raise_for_status()
+            r.encoding = 'utf-8'
+            for x in parse(r.text):
+                if x['url'] not in seen: seen.add(x['url']); out.append(x)
+        except PermissionError as e:
+            if not out: raise RuntimeError(str(e))
+            print(f'agr+ : {name} arrêté après {len(out)} annonces ({e})', flush=True); break
+        except Exception:
+            bad += 1
+            if bad >= 5: break
+        time.sleep(CARTES_PAUSE_S)
+    if bad and not out: raise RuntimeError(f'{bad} pages en échec')
+    return out
+
+
+def s_jobijoba():
+    from urllib.parse import quote
+    return _cartes('jobijoba', ['https://www.jobijoba.com/fr/emploi/' + quote('Stage ' + q) + ('/' + v if v else '') for v in CARTES_VILLES for q in CARTES_Q], jobijoba_parse)
+
+
+def s_meteojob():
+    from urllib.parse import quote
+    return _cartes('meteojob', [f'https://www.meteojob.com/jobs?what={quote("stage " + q)}' + (f'&page={p}' if p > 1 else '') for p in (1, 2, 3) for q in CARTES_Q], meteojob_parse)
+
+
+SOURCES = {'jobijoba': s_jobijoba, 'meteojob': s_meteojob, 'trackr': s_trackr, 'efc': s_efc, 'wttj': s_wttj, 'talnet': s_talnet, 'janestreet': s_janestreet,
            'simplify': s_simplify, 'muse': s_muse, 'arbeitnow': s_arbeitnow}
 
 

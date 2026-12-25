@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ['EXTRA'] = '1'  # agregateurs.py lit alors aussi les sources supplémentaires (plus.py)
 from commun import load, save, NOW_ISO, NOW, PAS_STAGE
-from sources import merge_annuaire, merge_dedies, hors_liste, merge_results, AGG
+from sources import merge_annuaire, merge_dedies, hors_liste, merge_results, AGG, ARRETEES
 import veille
 import agregateurs
 from agregateurs import run_aggregators
@@ -40,6 +40,31 @@ def rotated(lst, start):
     if not lst: return lst
     start %= len(lst)
     return lst[start:] + lst[:start]
+
+
+def add_sites(old, new):
+    """Bilan par site d'agrégateur sur le tour en cours : {site: [recherches réussies, en échec, annonces]}."""
+    out = {k: list(v) for k, v in (old or {}).items()}
+    for s, v in (new or {}).items(): out[s] = [a + b for a, b in zip(out.get(s) or [0, 0, 0], v)]
+    return out
+
+
+def sites_lus(par):
+    """Sites vraiment lus pendant le tour : au moins une annonce, et assez de recherches réussies. Un site muet ne peut pas conclure à la
+    disparition d'une offre. LinkedIn limite toujours une partie des recherches (linkedin.yml le lit aussi) : ses annonces suffisent."""
+    return [s for s, (ok, ko, n) in par.items() if n and (s == 'linkedin' or ok >= CYCLE_OK * (ok + ko))]
+
+
+def muettes(vus, deja, rows, now, heures=24):
+    """(dernière annonce reçue par source, sources déjà signalées, sources à signaler) : une source qui donnait des annonces et
+    n'en donne plus depuis 24 h est signalée une seule fois, jusqu'à son retour."""
+    from datetime import datetime, timedelta
+    vus, deja = dict(vus or {}), set(deja or ())
+    for s, n in (rows or {}).items():
+        if n: vus[s] = now; deja.discard(s)
+    t = lambda x: datetime.fromisoformat(x.replace('Z', '+00:00'))
+    new = sorted(s for s, d in vus.items() if s not in deja and s not in ARRETEES and t(now) - t(d) > timedelta(hours=heures))
+    return vus, sorted(deja | set(new)), new
 
 
 def scan_hl(hs, recettes, log=print):
@@ -104,15 +129,15 @@ def main():
         merge_results(results, agg)
         last = agregateurs.LAST
         rot['agg'] = i + 1
-        rot['agg_ok'] = rot.get('agg_ok', 0) + last.get('ok', 0)
-        rot['agg_ko'] = rot.get('agg_ko', 0) + last.get('ko', 0)
+        par = rot['agg_site'] = add_sites(rot.get('agg_site'), last.get('par_site'))
         if last.get('slices') and (i + 1) % last['slices'] == 0:  # toutes les tranches sont passées : cycle complet
-            tot = rot['agg_ok'] + rot['agg_ko']
-            if tot and rot['agg_ok'] >= CYCLE_OK * tot:
-                for s in last.get('sites') or (): cycles[s] = NOW_ISO
-            rot['agg_ok'] = rot['agg_ko'] = 0
+            for s in sites_lus(par): cycles[s] = NOW_ISO
+            rot['agg_site'] = {}
+        rot.pop('agg_ok', None); rot.pop('agg_ko', None)
         for s, n in (last.get('rows') or {}).items():  # sources lues en entier à chaque passage
             if n and s in AGG and s not in (last.get('sites') or ()): cycles[s] = NOW_ISO
+        rot['vus'], rot['muettes'], alerte = muettes(rot.get('vus'), rot.get('muettes'), last.get('rows'), NOW_ISO)
+        with open('muettes.txt', 'w', encoding='utf-8') as f: f.write(', '.join(alerte))
     except Exception as e:
         errors.append('agrégateurs : ' + str(e)[:150])
     byid = {c['id']: c for c in structs + hs + pseudo}

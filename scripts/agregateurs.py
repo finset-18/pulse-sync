@@ -16,7 +16,7 @@ from sources import name_index, match_name, LEGAL, HL_TITLE, FAST, AGG, is_hl, f
 
 PER_PASS = int(os.environ.get('AGG_PER_PASS', '30'))
 # Google et Glassdoor ne renvoient rien depuis les serveurs GitHub (Glassdoor répond 403) : leurs tours sont laissés à Indeed
-JS_SITES = set(os.environ.get('AGG_SITES', 'indeed,hellowork,linkedin,google').split(','))  # Google Jobs : fiches officielles des employeurs reprises par Google
+JS_SITES = set(os.environ.get('AGG_SITES', 'indeed,linkedin').split(','))  # Google Jobs retiré le 26/12/2026 : aucune annonce rendue depuis les serveurs GitHub
 LANE_BUDGET_S = float(os.environ.get('AGG_LANE_BUDGET_S', '900'))  # temps maximum par site et par passage (LinkedIn, HelloWork lisent chaque fiche)
 HOURS = int(os.environ.get('AGG_HOURS', str(24 * 21)))
 
@@ -103,6 +103,10 @@ def run_jobspy(site, country, loc, q):
     if site in ('linkedin', 'hellowork'):  # fiche complète lue pour chaque offre : durée et début écrits
         kw.update(fetch_description=True, job_type='internship', results_wanted=20 if site == 'linkedin' else 40)
     df = scrape_jobs(**kw)
+    # JobSpy ne lève pas d'erreur quand un site refuse la lecture : il rend un tableau vide et range la raison dans attrs.
+    # Sans ce contrôle, HelloWork bloqué comptait comme « lu, 0 annonce », et ses offres étaient fermées pour « non revue ».
+    err = (getattr(df, 'attrs', None) or {}).get('errors', {}).get(site)
+    if err and not len(df): raise RuntimeError(str(err))
     out = []
     for r in df.to_dict('records'):
         u = _s(r.get('job_url'))
@@ -204,7 +208,7 @@ def run_aggregators(structs, recettes, run_no, log=print):
     n_slices = max(1, -(-len(all_t) // PER_PASS))
     mine = [t for i, t in enumerate(all_t) if i % n_slices == run_no % n_slices]
     LAST.clear(); LAST.update(slices=n_slices, sites={t[1] for t in all_t})
-    rows, seen, stats = [], set(), {}
+    rows, seen, stats, errs = [], set(), {}, {}
     # un fil par site : jamais deux requêtes en même temps sur le même site
     by_site = {}
     for t in mine:
@@ -222,16 +226,18 @@ def run_aggregators(structs, recettes, run_no, log=print):
             for site, got, err in res:
                 st = stats.setdefault(site, [0, 0, 0])
                 st[0 if err is None else 1] += 1
+                if err: errs.setdefault(site, err)
                 for x in got:
                     if x['url'] in seen:
                         continue
                     seen.add(x['url'])
                     rows.append(x)
                 st[2] += len(got)
+    for site, v in errs.items(): log(f'agrégateurs : {site}, premier refus : ' + re.sub(r'https?://\S+', '(adresse)', v))
     log('agrégateurs : tranche ' + str(run_no % n_slices + 1) + '/' + str(n_slices) + ' : ' +
         ', '.join(f'{k} {v[0]} ok / {v[1]} échecs / {v[2]} annonces' for k, v in sorted(stats.items())))
 
-    LAST.update(ok=sum(v[0] for v in stats.values()), ko=sum(v[1] for v in stats.values()), rows=Counter(x['src'] for x in rows))
+    LAST.update(par_site={k: list(v) for k, v in stats.items()}, ok=sum(v[0] for v in stats.values()), ko=sum(v[1] for v in stats.values()), rows=Counter(x['src'] for x in rows))
     if os.environ.get('EXTRA') == '1':
         try:
             from plus import plus_rows

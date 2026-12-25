@@ -12,7 +12,10 @@ Sources complémentaires du robot de veille.
 import re, json, time, datetime as dt
 from commun import load, clean, is_intern, FIN_TITLE, iso, _norm, COUNTRIES, country_of, BAD_SLUG
 
-PLUS = ('trackr', 'efc', 'wttj_search', 'talnet', 'janestreet', 'simplify', 'muse', 'arbeitnow')
+PLUS = ('trackr', 'efc', 'wttj_search', 'talnet', 'janestreet', 'simplify', 'muse', 'arbeitnow', 'jobijoba', 'meteojob')
+# Sources qui ne sont plus lues (HelloWork refuse les robots et l'interdit dans son robots.txt : plus rien reçu depuis le 18/12/2026).
+# Leurs offres déjà enregistrées ne sont pas fermées pour « non revue » : personne ne les cherche plus.
+ARRETEES = ('hellowork',)
 AGG = ('indeed', 'glassdoor', 'google', 'francetravail', 'hellowork', 'linkedin') + PLUS
 FAST = ('ats', 'api', 'html', 'wttj')
 # intitulé de poste financier (plus strict que FIN_TITLE, qui accepte « marketing ») : exigé hors liste
