@@ -1,0 +1,26 @@
+name: tests
+
+# Rejoue les tests à chaque modification du robot : une régression se voit avant de toucher les offres. Aucun accès aux données.
+on:
+  push:
+    paths: ["scripts/**", ".github/workflows/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests==2.32.3
+      - run: |
+          rc=0
+          for t in scripts/test_*.py; do echo "== $t"; python "$t" || rc=1; done
+          for t in scripts/test_*.sh; do echo "== $t"; bash "$t" || rc=1; done
+          exit $rc
