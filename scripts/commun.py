@@ -2300,6 +2300,8 @@ def link_state(url):
             if r.status_code in (404, 410): return 'dead'
             if r.status_code in (401, 403, 429): return 'blocked'
             if r.status_code != 200: return 'unknown'
+            if 'linkedin.com' in host_of(url) and '/jobs/view/' not in r.url:  # annonce retirée : renvoyée vers une liste ; sinon page de connexion
+                return 'blocked' if re.search(r'authwall|login|signup|checkpoint', r.url) else 'dead'
             buf = b''
             for chunk in r.iter_content(32768):
                 buf += chunk
