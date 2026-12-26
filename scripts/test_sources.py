@@ -41,6 +41,18 @@ def test_meteojob_sans_cdi():
     assert plus.meteojob_parse(mj('CDI'), J) == []
 
 
+def test_carte_propre():
+    f = plus.carte_propre
+    assert f('Stage : Stage Venture Capital Fellow - Biotech H/F', 'Stage') == ('Stage Venture Capital Fellow - Biotech H/F', plus.SANS_NOM)
+    assert f('Stage : Analyste Financier - Stage H/F', 'X')[0] == 'Analyste Financier - Stage H/F'
+    assert f('Stage : Stage - - Analyste Investissements H/F', 'none') == ('Stage - Analyste Investissements H/F', plus.SANS_NOM)
+    assert f('Stage Analyste Investissement H/F - €1.000 - €1.500 Par Mois - Sans Expérience', 'Icade') == ('Stage Analyste Investissement H/F', 'Icade')
+    assert f('Stage – Analyste Venture - H/F - €1.050 - €2.100 Par Mois', 'BNP')[0] == 'Stage – Analyste Venture - H/F'
+    assert f('Analyste M&A H/F - Rennes', 'Baker Tilly') == ('Stage - Analyste M&A H/F - Rennes', 'Baker Tilly')
+    assert f('Finance & Hr Intern', 'Global Agency') is None and f('Stage finance', 'Groupe Talents Handicap') is None
+    for t in ('Stage : Stage M&A - H/F', 'Analyste M&A H/F'): a = f(t, 'Stage'); assert f(*a) == a, a  # deux passages donnent le même résultat
+
+
 def test_dates():
     assert plus._jour_fr('30 décembre', J) == '2025-12-30' and plus._jour_fr('Hier', J) == '2026-12-25' and plus._jour_fr('n importe', J) is None
 

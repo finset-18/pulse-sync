@@ -118,6 +118,7 @@ FRESH = (NOW - dt.timedelta(hours=3)).isoformat().replace('+00:00', 'Z')  # last
 SWEEP_MAX = (NOW - dt.timedelta(days=30)).isoformat().replace('+00:00', 'Z')  # annonce d'agrégateur que plus aucune lecture ne peut confirmer : fermée après 30 jours
 SWEEP = (NOW - dt.timedelta(days=8)).isoformat().replace('+00:00', 'Z')  # offres d'agrégateurs ou hors liste non revues depuis 8 jours : fermées
 from commun import STOP_TOK
+from plus import carte_propre, SANS_NOM
 from sources import AGG, PLUS, ARRETEES, HL_TITLE, LEGAL, country_ok, is_hl, merge_annuaire, merge_dedies, hors_liste, merge_results, home_countries
 from agregateurs import run_aggregators
 from commun import _norm
@@ -1076,6 +1077,15 @@ def main():
             close(o, 'hors_finance'); hors_fin_closed += 1
         elif not_offer(o.get('title')):
             close(o, 'pas_une_offre')
+
+    # Jobijoba et Meteojob : intitulé et société nettoyés (plus.carte_propre), aussi sur les offres enregistrées avant cette règle
+    for o in offers.values():
+        if o['status'] != 'open' or o.get('via') not in ('jobijoba', 'meteojob'): continue
+        p = carte_propre(o.get('title'), o.get('company'))
+        if not p: close(o, 'hors_finance'); hors_fin_closed += 1; continue
+        o['title'] = p[0]
+        if p[1] == SANS_NOM and o.get('company') != SANS_NOM and is_hl(o['company_id']):
+            o['company'], o['company_id'], o['site'] = SANS_NOM, 'h_in_' + _norm(SANS_NOM), ''; o.pop('logo', None)
 
     # correctifs des offres déjà enregistrées avant ce passage (une seule fois chacune)
     new_now = set(new_ids)

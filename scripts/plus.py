@@ -434,6 +434,24 @@ def _jour_fr(s, today=None):
     return None
 
 
+SANS_NOM = 'Société non précisée'
+CARTE_FAUX_NOM = re.compile(r"^(?:stages?|none|null|n/?a|entreprise|soci[ée]t[ée]|confidentiel(?:le)?|direct emploi|institution financi[èe]re)?$", re.I)
+CARTE_ECARTE = re.compile(r"talents handicap", re.I)  # forum de recrutement : recopie sous son nom des sujets de stage d'autres employeurs
+
+
+def carte_propre(title, company):
+    """(intitulé, société) nettoyés, ou None pour une annonce à écarter. Les sites relais ajoutent « Stage : » devant l'intitulé,
+    le salaire et « Sans Expérience » derrière, et mettent parfois « Stage » ou « none » à la place de la société."""
+    t = re.sub(r'^\s*stages?\s*:\s*', '', title or '', flags=re.I)
+    t = re.sub(r'\s+-\s+€\s?[\d.,]+.*$', '', t)
+    t = re.sub(r'\s*-\s*sans exp[ée]rience\s*$', '', t, flags=re.I)
+    t = re.sub(r'(\s-)(?:\s*-)+\s', r'\1 ', t).strip(' -.')
+    c = clean(company or '')
+    if not t or EFC_NO.search(t) or CARTE_ECARTE.search(c): return None
+    if not is_intern(t): t = 'Stage - ' + t
+    return t, SANS_NOM if CARTE_FAUX_NOM.match(c) else c
+
+
 def _type_c(s):
     return 'VIE' if re.search(r'\bvie\b', s, re.I) else 'Alternance' if re.search('alternance|apprenti', s, re.I) else INTERN
 
@@ -451,7 +469,9 @@ def jobijoba_parse(h, today=None):
         f = {k: clean(_h.unescape(re.sub(r'<[^>]+>', ' ', v))) for k, v in re.findall(r'class="icon-(map-marker|register|apartment)"></span>\s*</span>\s*<span>(.*?)</span>', b, re.S)}
         if not STAGE_C.search(f.get('register', '')) or 'wttj' in str(d.get('dimension24')): continue  # Welcome to the Jungle est déjà lu en entier
         day = re.search(r'publication_date">\s*([^<]+?)\s*<', b)
-        x = row('jobijoba', d.get('brand') or f.get('apartment'), d.get('name'), u.group(1), (f['map-marker'] + ', France') if f.get('map-marker') else 'France',
+        p = carte_propre(d.get('name'), d.get('brand') or f.get('apartment'))
+        if not p: continue
+        x = row('jobijoba', p[1], p[0], u.group(1), (f['map-marker'] + ', France') if f.get('map-marker') else 'France',
                 _jour_fr(_h.unescape(day.group(1)), today) if day else None, u.group(2), commit=_type_c(f['register']))
         x['detail'] = ('page', u.group(1))
         out.append(x)
@@ -471,7 +491,9 @@ def meteojob_parse(h, today=None):
         loc = next((re.match(r'.*?\(\d\w{1,2}\)', t) for t in tags if re.match(r'.{2,60}?\(\d\w{1,2}\)', t)), None)
         day = re.search(r'(Il y a \d+ \w+|Hier)', txt(b[a.end():]))
         url = 'https://www.meteojob.com/jobs/' + a.group(1)
-        x = row('meteojob', txt(a.group(3)), txt(a.group(2)), url, (loc.group(0) + ', France') if loc else 'France', _jour_fr(day.group(1), today) if day else None, a.group(1), commit=_type_c(ct[:40]))
+        p = carte_propre(txt(a.group(2)), txt(a.group(3)))
+        if not p: continue
+        x = row('meteojob', p[1], p[0], url, (loc.group(0) + ', France') if loc else 'France', _jour_fr(day.group(1), today) if day else None, a.group(1), commit=_type_c(ct[:40]))
         x['detail'] = ('page', url)
         out.append(x)
     return out
