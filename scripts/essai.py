@@ -106,7 +106,7 @@ def main():
         for site, q in (('indeed', 'stage M&A'), ('linkedin', 'stage M&A'), ('google', 'stage M&A')):
             _, got, e = agregateurs.one(('js', site, 'france', 'Paris', q))
             print(f'essai : agrégateur {site} | {len(got)} annonces | {(e or "").replace("http", "h..p")}', flush=True)
-        for name in ('muse', 'jobijoba', 'meteojob'):
+        for name in ('efc', 'jobijoba', 'meteojob'):
             t0 = time.time()
             try: got, e = plus.SOURCES[name](), ''
             except Exception as x: got, e = [], str(x)[:120].replace('http', 'h..p')
@@ -117,7 +117,7 @@ def main():
             for x in kept[:5]:
                 try: txt = detail_text('page', x['url'])[0] or ''; ok += len(txt) > 300; dur += bool(months_of(txt))
                 except Exception: pass
-            print(f'essai : source {name} | {time.time() - t0:.0f} s | {len(got)} stages lus | {len(kept)} gardés (finance) | {len(res)} sociétés, {len(pseudo)} hors liste | fiches lues {ok}/{min(5, len(kept))}, avec durée {dur} | {e}', flush=True)
+            print(f'essai : source {name} | {time.time() - t0:.0f} s | {len(got)} stages lus | {len(kept)} gardés (finance), {sum(1 for x in kept if x["url"] not in urls)} pas encore connus | {len(res)} sociétés, {len(pseudo)} hors liste | fiches lues {ok}/{min(5, len(kept))}, avec durée {dur} | {e}', flush=True)
 
     if os.environ.get('ESSAI_WTTJ', '1') == '1':
         import plus, veille
