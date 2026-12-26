@@ -677,13 +677,33 @@ def group_dups(offers, new_ids=()):
     return n
 
 
+# LinkedIn : la recherche ne montre que les annonces publiées depuis une semaine. Une annonce plus vieille n'y est donc plus jamais « revue »,
+# même toujours en ligne : son absence ne prouve rien. C'est sa page qui décide (check_links) ; sans réponse de la page, 21 jours de sursis.
+LI_RETEST = int(os.environ.get('LI_RETEST', '30'))  # annonces LinkedIn fermées pour simple absence, retestées par passage
+
+
+def li_en_ligne(o):
+    if o.get('via') != 'linkedin': return False
+    return (o.get('link_ok') or '') >= (NOW - dt.timedelta(days=10)).date().isoformat() or (o.get('last_seen') or '') > LI_SURSIS
+
+
+LI_SURSIS = (NOW - dt.timedelta(days=21)).isoformat().replace('+00:00', 'Z')
+
+
+def li_retest(o):
+    """Annonce LinkedIn fermée sans motif (absente de la recherche) depuis moins de 21 jours : rouverte si sa page est toujours en ligne."""
+    return o.get('via') == 'linkedin' and o.get('status') == 'closed' and not o.get('closed_reason') and (o.get('closed_at') or '') > LI_SURSIS and '/jobs/view/' in str(o.get('url'))
+
+
 def check_links(offers, close):
     """Offres d'agrégateurs : le lien répond-il encore ? (404, 410, page expirée = fermée). Budget par passage, les plus anciennes vérifications d'abord."""
     if LINK_MAX <= 0: return 0
     limit = (NOW - dt.timedelta(days=LINK_DAYS)).date().isoformat()
+    back = [o for o in offers.values() if li_retest(o) and (o.get('link_ck') or '') <= limit]
+    back.sort(key=lambda o: o.get('closed_at') or '', reverse=True)
     todo = [o for o in offers.values() if o['status'] == 'open' and o.get('via') in AGG and (o.get('link_ck') or '') <= limit and str(o.get('url')).startswith('http')]
     todo.sort(key=lambda o: (o.get('link_ck') or '', o.get('last_seen') or ''))
-    todo = todo[:LINK_MAX]
+    todo = [x for p in zip(todo, back) for x in p][:LI_RETEST * 2] + todo[len(back[:LI_RETEST]):LINK_MAX] if back else todo[:LINK_MAX]
     denied, t0 = Counter(), time.time()
 
     def one(o):
@@ -697,13 +717,17 @@ def check_links(offers, close):
         for o, st in ex.map(one, todo):
             if st is None: continue
             o['link_ck'] = NOW.date().isoformat()
+            if st == 'ok': o['link_ok'] = NOW.date().isoformat()
+            if o['status'] == 'closed':
+                if st == 'ok': o['status'] = 'open'; o.pop('closed_at', None); o.pop('closed_reason', None); o.pop('miss', None)
+                continue
             if st == 'dead': close(o, 'lien_mort'); dead += 1
     return dead
 
 
 LITE_DROP = ('cand', 'excerpt', 'reread', 'reread2', 'txt2', 'loc_fix', 'start_fix', 'dk', 'dk_fail', 'url_agg', 'link_ck', 'miss', 'ia', 'metier_src', 'contract_src', 'trust',
              'dl_days', 'dl_day', 'dl_no', 'dk_wait', 'dk_round', 'bad_fix', 'ctx', 'ctx_rr', 'ia_d', 'page_rr', 'full', 'rr_v', 'dkw_fix', 'fix_v', 'li_v', 'li_reset', 'nav_dead',
-             'verif', 'vf_v', 'mx_v', 'ps_v', 'olang')
+             'link_ok', 'verif', 'vf_v', 'mx_v', 'ps_v', 'olang')
 
 
 def write_lite(out, updated):
@@ -771,10 +795,11 @@ def delay_stats(state, new_rows):
     for o in new_rows:
         if o.get('initial') or not o.get('posted') or o.get('status') != 'open': continue
         try:
-            a = dt.datetime.fromisoformat(o['first_seen'].replace('Z', '+00:00')); b = dt.datetime.fromisoformat(o['posted'].replace('Z', '+00:00'))
+            a = dt.datetime.fromisoformat(iso(o['first_seen']).replace('Z', '+00:00')); b = dt.datetime.fromisoformat(iso(o['posted']).replace('Z', '+00:00'))
+            late = round(max(0, (a - b).total_seconds() / 3600), 1)
         except Exception:
-            continue
-        w.setdefault(o.get('via') or '?', []).append(round(max(0, (a - b).total_seconds() / 3600), 1))
+            continue  # une simple mesure ne doit jamais arrêter un passage (plantage du 26/12/2026 : date sans fuseau)
+        w.setdefault(o.get('via') or '?', []).append(late)
     for k in w: w[k] = w[k][-300:]
     return {k: {'n': len(v), 'median_h': round(statistics.median(v), 1)} for k, v in w.items() if v}
 
@@ -996,7 +1021,7 @@ def main():
                     o.pop('reread', None); o.pop('reread2', None); o.pop('link_ck', None)
                 continue
             o = {'id': oid, 'company_id': cid, 'company': c['name'], 'fam': c.get('fam', ''), 'site': official_site(c),
-                 'title': x['title'][:200], 'url': direct or x['url'], 'location': clean(x.get('location'))[:120], 'posted': x.get('posted'),
+                 'title': x['title'][:200], 'url': direct or x['url'], 'location': clean(x.get('location'))[:120], 'posted': iso(x.get('posted')),
                  'first_seen': NOW_ISO, 'last_seen': NOW_ISO, 'status': 'open', 'via': x.get('src') or info['via'], 'deadline': x.get('deadline'),
                  '_desc': x.get('desc') or '', '_commit': x.get('commit') or ''}
             if direct: o['url_agg'] = x['url']; url_idx[x['url']] = o
@@ -1038,6 +1063,7 @@ def main():
             if o['company_id'] != cid or oid in live or o['status'] != 'open': continue
             if not info['complete'] and o.get('via') not in ran: continue
             if o.get('via') in AGG and o.get('via') not in ran: continue
+            if li_en_ligne(o): continue
             if nothing or o.get('via') in shaky:
                 if (o.get('last_seen') or '') <= STALE: close(o)
                 continue
@@ -1063,6 +1089,7 @@ def main():
     cycles = state.get('cycles') or {}
 
     def sweep_ok(o):
+        if li_en_ligne(o): return False
         if o.get('via') in AGG and (o.get('last_seen') or '') <= SWEEP_MAX: return True
         if o.get('via') in ARRETEES: return False
         return EXTRA or hours_since(cycles.get(o.get('via') if o.get('via') in AGG else o['company_id'])) < SWEEP_LENT_H
@@ -1083,6 +1110,7 @@ def main():
         if o['status'] != 'open' or o.get('via') not in ('jobijoba', 'meteojob'): continue
         p = carte_propre(o.get('title'), o.get('company'))
         if not p: close(o, 'hors_finance'); hors_fin_closed += 1; continue
+        o['posted'] = iso(o.get('posted'))
         o['title'] = p[0]
         if p[1] == SANS_NOM and o.get('company') != SANS_NOM and is_hl(o['company_id']):
             o['company'], o['company_id'], o['site'] = SANS_NOM, 'h_in_' + _norm(SANS_NOM), ''; o.pop('logo', None)
