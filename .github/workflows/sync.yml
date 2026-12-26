@@ -96,15 +96,9 @@ jobs:
             dur=$(( $(date +%s) - t0 ))
             if [ "$dur" -gt "$EVERY_S" ]; then slow=$((slow + 1)); fi
             echo "| $n | $(date -u +%H:%M) | $(echo "$row" | sed 's/|/ | /g') |" >> "$S"
-            # fichier par fichier : un seul chemin absent ferait échouer tout le « git add »
-            for f in offers.json offers-lite.json meta.json state.json a_revoir.json domaines.json historique.json alertes_envoyees.json candidats.json details sitemaps; do
-              if [ -e "data/$f" ]; then git add "data/$f"; fi
-            done
-            if ! git diff --cached --quiet; then
-              git commit -q -m "sync $(date -u +'%Y-%m-%d %H:%M')"
-              ok=0
-              for i in 1 2 3 4 5 6; do if git pull -q --rebase --autostash -X theirs && git push -q; then ok=1; break; fi; git rebase --abort 2>/dev/null || true; git reset -q --hard HEAD || true; sleep $((i * 5)); done
-              if [ "$ok" = 0 ]; then push_fail=$((push_fail + 1)); echo "::warning title=envoi impossible::passage $n non enregistré dans le dépôt de données (réessayé au passage suivant)"; fi
+            # même enregistrement que lent et linkedin (essais répétés si un autre robot enregistre au même moment)
+            if ! bash ../scripts/enregistrer.sh sync $(printf 'data/%s ' offers.json offers-lite.json meta.json state.json a_revoir.json domaines.json historique.json alertes_envoyees.json candidats.json details sitemaps); then
+              push_fail=$((push_fail + 1)); echo "::warning title=envoi impossible::passage $n non enregistré dans le dépôt de données (réessayé au passage suivant)"
             fi
             if [ "$streak" -ge 3 ]; then echo "::error::3 passages de suite en échec : arrêt de la boucle"; break; fi
             left=$(( EVERY_S - ($(date +%s) - t0) ))

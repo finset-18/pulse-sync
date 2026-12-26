@@ -11,7 +11,7 @@ n'est donc fermée qu'après 8 jours sans réapparaître et une source en panne 
 - talnet : plateformes Oleeo / tal.net (Morgan Stanley, BlackRock)
 - janestreet : Jane Street
 - simplify : liste publique SimplifyJobs sur GitHub
-- muse, arbeitnow : API publiques
+- arbeitnow : API publique
 - jobijoba, meteojob : pages de résultats publiques, ouvertes aux robots par leur robots.txt (relais de HelloWork, qui les refuse)
 
 Lancé seul (python scripts/plus.py), le script affiche ce que chaque source renvoie et n'écrit rien.
@@ -35,11 +35,15 @@ CITY = re.compile(r"\b(paris|london|londres|frankfurt|francfort|munich|luxembour
                   r"chicago|houston|boston|san francisco|los angeles|toronto|tokyo|sydney)\b", re.I)
 EFC = 'https://job-search-api.efinancialcareers.com/v1/efc/jobs/search'
 EFC_C = ('FR', 'GB', 'LU', 'CH', 'BE', 'DE', 'NL', 'IE', 'ES', 'IT', 'US', 'HK', 'SG', 'AE')
-EFC_Q = ('intern', 'stage', 'off-cycle', 'summer analyst', 'graduate')
+# Des expressions précises d'abord : « intern » seul ramène 31 000 résultats au Royaume-Uni, dont une majorité de postes confirmés.
+EFC_Q = ('internship', 'summer internship', 'off-cycle internship', 'summer analyst', 'intern', 'graduate')
+EFC_Q_PAYS = {'FR': ('stage', 'stagiaire', 'alternance'), 'LU': ('stage', 'stagiaire'), 'BE': ('stage', 'stagiaire'), 'CH': ('stage', 'praktikum'), 'DE': ('praktikum', 'praktikant'),
+              'GB': ('industrial placement', 'spring insight'), 'IE': ('industrial placement',), 'NL': ('stage',), 'IT': ('stage', 'tirocinio'), 'ES': ('prácticas', 'becario')}
 # eFinancialCareers publie aussi des postes hors métiers de la finance chez ses clients
 EFC_NO = re.compile(r"communication|marketing|\bhr\b|human resources|ressources humaines|recruit|talent|legal|juridique|software|developer|d[ée]veloppeur|\bit\b|cyber|design|event|[ée]v[ée]nementiel|"
                     r"engineer|ing[ée]nieur|devops|cloud|product (?:manager|owner)|\bux\b|procurement|achats|supply chain|logisti|facilities|office manager", re.I)
-EFC_PAGES = int(os.environ.get('EFC_PAGES', '3'))
+EFC_PAGES = int(os.environ.get('EFC_PAGES', '5'))  # maximum par recherche ; la lecture s'arrête avant, dès qu'une page ne contient plus aucun stage
+EFC_LOT = 100
 ALGOLIA = ('https://csekhvms53-dsn.algolia.net/1/indexes/wttj_jobs_production_fr/query'
            '?x-algolia-application-id=CSEKHVMS53&x-algolia-api-key=4bd8f6215d0cc52b26430765769e65a0')
 WTTJ_H = {'Referer': 'https://www.welcometothejungle.com/', 'Origin': 'https://www.welcometothejungle.com'}
@@ -51,10 +55,10 @@ JS_CITY = {'NYC': 'New York, United States', 'LDN': 'London, United Kingdom', 'H
            'CHI': 'Chicago, United States', 'AMS': 'Amsterdam, Netherlands'}
 SEASON_MONTH = {'winter': '01', 'spring': '01', 'summer': '06', 'fall': '09'}  # début habituel des stages américains par saison
 SIMPLIFY = 'https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json'
-MUSE = 'https://www.themuse.com/api/public/jobs'
 
 
 def row(src, company, title, url, location='', posted=None, ext=None, desc='', commit=INTERN, trust=False, logo='', csite='', start=None):
+    posted = iso(posted)  # même format partout, avec l'heure et le fuseau
     return {'title': clean(title or ''), 'company': clean(company or ''), 'csite': csite if str(csite).startswith('http') else '', 'url': url, 'location': clean(location or '')[:120], 'posted': posted,
             'ext': src + ':' + str(ext or url), 'desc': clean(desc or '')[:8000], 'commit': commit, 'src': src, 'trust': trust,
             'logo': logo if str(logo).startswith('https://') else '', 'start': start}
@@ -99,13 +103,13 @@ def s_trackr():
     return out
 
 
-def efc_one(a):
-    country, q, page = a
-    r = S.get(EFC, params={'q': q, 'countryCode2': country, 'page': page, 'pageSize': 100, 'language': 'en'}, timeout=T)
+def efc_page(country, q, page):
+    """(annonces de stage gardées, nombre d'annonces rendues par le site) pour une page de résultats."""
+    r = S.get(EFC, params={'q': q, 'countryCode2': country, 'page': page, 'pageSize': EFC_LOT, 'language': 'en'}, timeout=T)
     r.raise_for_status()
-    js = r.json()
+    data = r.json().get('data') or []
     res = []
-    for j in js.get('data') or []:
+    for j in data:
         u, t = j.get('detailsPageUrl') or '', j.get('title') or ''
         text = t + ' ' + (j.get('summary') or '')[:300]
         if not u or EFC_NO.search(t) or not (is_intern(t) or re.search(r'contract type:? *internship|\bstage de\b|\bstagiaire\b', text, re.I)):
@@ -113,17 +117,30 @@ def efc_one(a):
         res.append(row('efc', j.get('companyName') or j.get('clientBrandName'), t, 'https://www.efinancialcareers.com' + u,
                        (j.get('jobLocation') or {}).get('displayName'), iso(j.get('postedDate')), j.get('id'), j.get('description') or j.get('summary'), trust=True,
                        logo=j.get('companyLogoUrl') or j.get('jobAdvertLogoUrl') or ''))
-    return res
+    return res, len(data)
+
+
+def efc_recherche(a, t0):
+    """Une recherche, page après page, tant que les pages contiennent des stages. Rend (annonces, erreur)."""
+    out = []
+    for page in range(1, EFC_PAGES + 1):
+        if time.time() - t0 > BUDGET: break
+        try: got, n = efc_page(a[0], a[1], page)
+        except Exception as e: return out, str(e)[:80]
+        out += got
+        if n < EFC_LOT or not got: break
+    return out, None
 
 
 def s_efc():
-    tasks = [(c, q, p) for c in EFC_C for q in EFC_Q for p in range(1, EFC_PAGES + 1)]
-    out = []
-    t0 = time.time()
+    tasks = [(c, q) for c in EFC_C for q in EFC_Q + EFC_Q_PAYS.get(c, ())]
+    out, errs, t0 = {}, [], time.time()
     with ThreadPoolExecutor(WORKERS) as ex:
-        for got in ex.map(lambda a: _safe(efc_one, a, t0), tasks):
-            out += got
-    return out
+        for got, err in ex.map(lambda a: efc_recherche(a, t0), tasks):
+            if err: errs.append(err)
+            for x in got: out.setdefault(x['url'], x)
+    if errs and not out: raise RuntimeError(errs[0])  # refus général : la source compte comme en panne, pas comme vide
+    return list(out.values())
 
 
 def _safe(f, a, t0):
@@ -376,23 +393,6 @@ def s_simplify():
     return out
 
 
-def s_muse():
-    out = []
-    for cat in ('Accounting and Finance', 'Business Operations', 'Sales'):
-        for page in range(0, 20):
-            r = S.get(MUSE, params={'level': 'Internship', 'category': cat, 'page': page}, timeout=T)
-            r.raise_for_status()
-            js = r.json()
-            for j in js.get('results') or []:
-                u = (j.get('refs') or {}).get('landing_page')
-                if u:
-                    out.append(row('muse', (j.get('company') or {}).get('name'), j.get('name'), u, ((j.get('locations') or [{}])[0] or {}).get('name'),
-                                   iso(j.get('publication_date')), j.get('id')))
-            if page + 1 >= (js.get('page_count') or 0):
-                break
-    return out
-
-
 def s_arbeitnow():
     out = []
     for page in range(1, 7):
@@ -534,7 +534,7 @@ def s_meteojob():
 
 
 SOURCES = {'jobijoba': s_jobijoba, 'meteojob': s_meteojob, 'trackr': s_trackr, 'efc': s_efc, 'wttj': s_wttj, 'talnet': s_talnet, 'janestreet': s_janestreet,
-           'simplify': s_simplify, 'muse': s_muse, 'arbeitnow': s_arbeitnow}
+           'simplify': s_simplify, 'arbeitnow': s_arbeitnow}
 
 
 def plus_rows(log=print):
