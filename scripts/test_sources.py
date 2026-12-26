@@ -24,7 +24,7 @@ def mj(contrat='Stage'):
 
 def test_jobijoba_lit_titre_societe_ville_date():
     x, = plus.jobijoba_parse(jj(), J)
-    assert (x['title'], x['company'], x['location'], x['posted'], x['commit']) == ('M&A Stage - 6 mois - Juillet 2027 F/H', 'Clearwater', 'Paris, France', '2026-12-16', 'Internship'), x
+    assert (x['title'], x['company'], x['location'], x['posted'], x['commit']) == ('M&A Stage - 6 mois - Juillet 2027 F/H', 'Clearwater', 'Paris, France', '2026-12-16T00:00:00Z', 'Internship'), x
     assert x['url'].endswith(UID) and x['detail'] == ('page', x['url'])
 
 
@@ -34,11 +34,42 @@ def test_jobijoba_sans_cdi_ni_doublon_wttj():
 
 def test_meteojob_lit_titre_societe_ville_date():
     x, = plus.meteojob_parse(mj(), J)
-    assert (x['title'], x['company'], x['location'], x['posted'], x['url']) == ("Stage Chargé d'Affaires Corporate Finance H/F - Paris", 'JOBMANIA', 'Paris (75), France', '2026-12-24', 'https://www.meteojob.com/jobs/58852557'), x
+    assert (x['title'], x['company'], x['location'], x['posted'], x['url']) == ("Stage Chargé d'Affaires Corporate Finance H/F - Paris", 'JOBMANIA', 'Paris (75), France', '2026-12-24T00:00:00Z', 'https://www.meteojob.com/jobs/58852557'), x
 
 
 def test_meteojob_sans_cdi():
     assert plus.meteojob_parse(mj('CDI'), J) == []
+
+
+def test_dates_de_publication_completes_partout():
+    from datetime import datetime
+    for x in plus.jobijoba_parse(jj(), J) + plus.meteojob_parse(mj(), J): assert datetime.fromisoformat(x['posted'].replace('Z', '+00:00')).tzinfo, x
+
+
+def test_une_date_sans_fuseau_n_arrete_plus_le_passage():
+    r = [{'via': 'a', 'status': 'open', 'first_seen': '2026-12-26T00:00:00Z', 'posted': p} for p in ('2026-12-25', 'n importe quoi', '2026-12-25T12:00:00Z')]
+    assert veille.delay_stats({}, r) == {'a': {'n': 2, 'median_h': 18.0}}
+
+
+def _jours(n): return (veille.NOW - dt.timedelta(days=n)).isoformat().replace('+00:00', 'Z')
+
+
+def _li(seen, **k): return dict({'id': 'x', 'via': 'linkedin', 'status': 'open', 'last_seen': _jours(seen), 'url': 'https://www.linkedin.com/jobs/view/1'}, **k)
+
+
+def test_linkedin_absente_de_la_recherche_n_est_pas_fermee():
+    assert veille.li_en_ligne(_li(9)) and not veille.li_en_ligne(_li(25)) and veille.li_en_ligne(_li(25, link_ok=_jours(2)[:10]))
+    assert not veille.li_en_ligne(dict(_li(9), via='indeed'))
+
+
+def test_linkedin_fermee_a_tort_rouverte_seulement_si_la_page_repond():
+    def lance(etat, **k):
+        o = _li(12, status='closed', closed_at=_jours(3), **k); av = veille.link_state; veille.link_state = lambda u: etat
+        def close(o, r=None): o.update(status='closed', closed_reason=r)
+        try: veille.check_links({'x': o, 'y': _li(1, id='y')}, close)
+        finally: veille.link_state = av
+        return o['status']
+    assert lance('ok') == 'open' and lance('dead') == 'closed' and lance('blocked') == 'closed' and lance('ok', closed_reason='pas_stage') == 'closed'
 
 
 def test_carte_propre():
@@ -95,6 +126,43 @@ def test_alerte_une_seule_fois_puis_retour():
     v, m, a = lent.muettes(v, m, {'indeed': 3}, t(21, 11)); assert a == ['efc'] and m == ['efc']
     v, m, a = lent.muettes(v, m, {'indeed': 3}, t(22, 11)); assert a == []
     v, m, a = lent.muettes(v, m, {'indeed': 3, 'efc': 1}, t(22, 12)); assert a == [] and m == []
+
+
+class Efc:
+    """Faux site : (pays, recherche) -> pages de titres ; retient les pages demandées."""
+    def __init__(self, pages, refus=False): self.pages, self.refus, self.vu = pages, refus, []
+    def get(self, url, params=None, **k):
+        q = (params['countryCode2'], params['q']); self.vu.append(q + (params['page'],))
+        if self.refus: raise RuntimeError('403')
+        t = (self.pages.get(q) or [])[params['page'] - 1:params['page']]
+        data = [{'title': x, 'detailsPageUrl': '/jobs/' + x.replace(' ', '-'), 'companyName': 'X', 'id': x} for x in (t[0] if t else [])]
+        return types.SimpleNamespace(raise_for_status=lambda: None, json=lambda: {'data': data})
+
+
+def efc(site):
+    av, lot = plus.S, plus.EFC_LOT; plus.S, plus.EFC_LOT = site, 2
+    try: return plus.s_efc()
+    finally: plus.S, plus.EFC_LOT = av, lot
+
+
+def test_efc_s_arrete_quand_les_stages_sont_finis_et_ne_rend_pas_de_doublon():
+    site = Efc({('GB', 'internship'): [['M&A Internship', 'Credit Internship'], ['Risk Internship', 'Fund Accountant'], ['Senior Trader', 'Fund Lawyer'], ['Equity Internship', 'Debt Internship']],
+                ('GB', 'summer internship'): [['M&A Internship']]})
+    got = sorted(x['title'] for x in efc(site))
+    assert got == ['Credit Internship', 'M&A Internship', 'Risk Internship'], got  # page 3 sans stage : la page 4 n'est pas demandée
+    assert max(p for c, q, p in site.vu if (c, q) == ('GB', 'internship')) == 3 and ('GB', 'summer internship', 2) not in site.vu
+    assert ('FR', 'stagiaire', 1) in site.vu and ('DE', 'praktikum', 1) in site.vu and ('US', 'stagiaire', 1) not in site.vu
+
+
+def test_efc_refus_general_compte_comme_panne():
+    try: efc(Efc({}, refus=True))
+    except RuntimeError: return
+    raise AssertionError('le refus est passé pour une source vide')
+
+
+def test_chaque_source_lue_est_connue_du_reste_du_robot():
+    noms = {'wttj': 'wttj_search'}
+    assert {noms.get(s, s) for s in plus.SOURCES} <= set(AGG) and not set(plus.SOURCES) & set(ARRETEES)
 
 
 def test_hellowork_arretee_mais_ses_offres_restent_connues():
